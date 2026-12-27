@@ -1,6 +1,6 @@
 {
   "name": "kagehori",
-  "version": "5.0.0",
+  "version": "6.0.0",
   "type": "module",
   "private": true,
   "scripts": {"test":"node --test tests.mjs motion.test.mjs world.test.mjs bomb.test.mjs"}

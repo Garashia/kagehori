@@ -1,6 +1,6 @@
 // Earth bombs burst on the first wall, floor or ceiling. Moving foes don't
 // intercept a throw meant to open a tunnel behind them.
-import { ray } from './motion.js?v=5'
+import { ray } from './motion.js?v=6'
 
 export const RELOAD = 1.3
 const RADIUS = 3.25

@@ -1,13 +1,13 @@
-import { section } from './cutaway.js?v=5'
-import { flair } from './flair.js?v=5'
-import { landscape } from './land.js?v=5'
-import { garden } from './garden.js?v=5'
-import { ray } from './motion.js?v=5'
-import { sky, horizon } from './sky.js?v=5'
-import { SoftwareView } from './software.js?v=5'
+import { section } from './cutaway.js?v=6'
+import { flair } from './flair.js?v=6'
+import { landscape } from './land.js?v=6'
+import { garden } from './garden.js?v=6'
+import { ray } from './motion.js?v=6'
+import { sky, horizon } from './sky.js?v=6'
+import { SoftwareView } from './software.js?v=6'
 import * as T from 'three'
-import { actor, powderBomb } from './actors.js?v=5'
-import { zone, dist, TAU, clamp } from './core.js?v=5'
+import { actor, powderBomb } from './actors.js?v=6'
+import { zone, dist, TAU, clamp } from './core.js?v=6'
 
 const C = (c) => new T.Color(c),
   rand = Math.random

@@ -1,7 +1,7 @@
-import { bombs } from './bomb.js?v=5'
-import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=5'
-import { generate, attach, BOTTOM, resetBody } from './world.js?v=5'
-import { moveBody, ray, clear } from './motion.js?v=5'
+import { bombs } from './bomb.js?v=6'
+import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=6'
+import { generate, attach, BOTTOM, resetBody } from './world.js?v=6'
+import { moveBody, ray, clear } from './motion.js?v=6'
 export const TAU = Math.PI * 2
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -118,6 +118,7 @@ export class Run {
     this.emit = emit
     this.land = attach(world)
     this.attacker = null
+    this.tunnelY = null
     this.refresh()
   }
   refresh() {
@@ -202,15 +203,18 @@ export class Run {
   }
 
   direction(mode = 'dig', tilt) {
-    const { yaw, pitch, p } = this.w
-    const a = mode === 'dash' ? p.dir : Math.PI - yaw
-    let b =
-      mode === 'down' ? Math.PI / 2 : mode === 'up' ? -Math.PI / 2 : mode === 'dash' ? 0 : (tilt ?? pitch)
-    if (Math.abs(b) < 0.2) b = 0
-    // At the resting camera angle, begin a gently descending tunnel on flat ground.
-    if (mode === 'dig' && b >= 0.2 && b <= 0.35) {
-      b = ray(this.land, p.x, p.y + 0.78, p.z, Math.sin(a), 0, Math.cos(a), 2.3) ? 0 : 0.46
-    }
+    // Moving updates p.ang before mining. At rest the last facing persists,
+    // independent of the camera. Inclination only comes from drill controls.
+    const { p } = this.w
+    const a = mode === 'dash' ? p.dir : p.ang
+    const b =
+      mode === 'down'
+        ? Math.PI / 2
+        : mode === 'up'
+          ? -Math.PI / 2
+          : mode === 'dig' && Math.abs(tilt ?? 0) > 0.001
+            ? clamp(tilt, -Math.PI / 2, Math.PI / 2)
+            : 0
     return { x: Math.sin(a) * Math.cos(b), y: -Math.sin(b), z: Math.cos(a) * Math.cos(b), pitch: b }
   }
   aim(mode = 'dig', tilt) {
@@ -291,9 +295,15 @@ export class Run {
   drill(mode, tilt, target) {
     const p = this.w.p,
       d = this.direction(mode, tilt)
-    let a = { x: p.x, y: p.y + 0.84, z: p.z },
+    const level = mode === 'dig' && d.pitch === 0 && !target
+    // Keep one floor plane for the whole pass. Reusing each successive
+    // contact height here would accumulate tiny vertical errors.
+    if (!level) this.tunnelY = null
+    else if (this.tunnelY == null || Math.abs(p.y - this.tunnelY) > 0.38) this.tunnelY = p.y
+    let a = { x: p.x, y: (this.tunnelY ?? p.y) + 0.84, z: p.z },
       b,
       base = -35
+    if (!target && mode !== 'down' && d.pitch <= 0) base = this.tunnelY ?? p.y
     let r = mode === 'down' ? 1.34 : 1.38
     let force = 1
     const advance = (t) => ({ x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t })
@@ -313,18 +323,12 @@ export class Run {
       b = advance(clamp((hit?.dist ?? 1.8) + 0.56, 2.15, 7.9))
     } else {
       const hit = this.aim(mode, tilt)
-      p.ang = Math.PI - this.w.yaw
-      if (d.pitch === 0) base = p.y - 0.09
       b = advance(clamp((hit?.dist ?? 1.85) + 0.33, 1.68, 3.85))
-      if (!d.pitch && mode === 'dig' && !hit && p.grounded) {
-        b.y -= 0.18
-        base = p.y - 0.29
-      }
     }
     if (this.s.mod[9] && !target) r += this.s.mod[9] * 0.26
     if (this.s.mod[10]) force = 3
     const changed = this.breakRock(a, b, r, force, base)
-    if (changed) {
+    if (changed || (level && p.grounded)) {
       p.swing = 0.21
       p.borePitch = d.pitch
       p.dig = mode === 'down' ? 0.205 : 0.164
@@ -332,7 +336,7 @@ export class Run {
       if (!target) p.boreTime = 0.27
       if (mode === 'down' && p.y < -13) p.mineExit = true
       if (this.s.mod[11] && mode === 'dig') {
-        const c = { x: b.x + Math.cos(this.w.yaw) * 1.3, y: b.y, z: b.z + Math.sin(this.w.yaw) * 1.3 }
+        const c = { x: b.x - Math.cos(p.ang) * 1.3, y: b.y, z: b.z + Math.sin(p.ang) * 1.3 }
         this.breakRock(b, c, 1.04, force, base, true)
       }
     } else p.dig = 0.07
@@ -364,6 +368,7 @@ export class Run {
       this.w.through = true
       return
     }
+    this.tunnelY = null
     resetBody(p, best)
     Object.assign(this.w, { yaw: 0, pitch: 0.312, through: false, diving: false })
     this.emit('return', p)
@@ -643,9 +648,12 @@ export class Run {
     if ((p.chain = (p.chain || 0) - dt) <= 0) p.combo = 0
     const moving = Math.hypot(input.x, input.z) > 0.05
     if (moving && !p.dash) p.ang = Math.atan2(input.x, input.z)
+    else if (input.dig && Number.isFinite(input.heading)) p.ang = input.heading
+    if (!input.dig || input.tilt || input.down || input.up || input.jump || input.target)
+      this.tunnelY = null
     // A rising spiral catches the walls of a freshly drilled shaft. Once
     // the head clears the surface it loses lift, so it can't fly over a level.
-    const ascending = input.up || (input.dig && (input.tilt ?? w.pitch) < -1.2)
+    const ascending = input.up || (input.dig && (input.tilt ?? 0) < -1.2)
     if (
       ascending &&
       p.y < 9 &&
@@ -703,11 +711,18 @@ export class Run {
       if (p.boreTime > 0 && !input.down && !input.jump) {
         const v = this.direction(input.up ? 'up' : 'dig', input.tilt)
         const thrust = 6.9
-        if (!moving || v.y > 0.86) {
+        if (v.pitch === 0) {
+          // A held, unsteered drill can approach a wall across level ground,
+          // but must not run straight off a drop or suspend a fall.
+          if (!moving && p.grounded && this.land.get(p.x + v.x * 0.75, p.y - 0.32, p.z + v.z * 0.75)) {
+            dx = v.x * thrust
+            dz = v.z * thrust
+          }
+        } else {
           dx = v.x * thrust
           dz = v.z * thrust
+          if (p.vy > -12 || v.y > 0.15) p.vy = thrust * v.y + 0.45
         }
-        if (p.vy > -12 || v.y > 0.15) p.vy = thrust * v.y + 0.45
       }
       if (input.attack && !p.cd) {
         this.slash()

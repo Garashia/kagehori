@@ -1,6 +1,6 @@
-import { inFrame, guides } from './signals.js?v=5'
-import { direct } from './encounter.js?v=5'
-import { View } from './scene.js?v=5'
+import { inFrame, guides } from './signals.js?v=6'
+import { direct } from './encounter.js?v=6'
+import { View } from './scene.js?v=6'
 import {
   Run,
   create,
@@ -21,9 +21,9 @@ import {
   clamp,
   dist,
   TAU,
-} from './core.js?v=5'
-import { icon } from './icons.js?v=5'
-import { audio } from './audio.js?v=5'
+} from './core.js?v=6'
+import { icon } from './icons.js?v=6'
+import { audio } from './audio.js?v=6'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
@@ -50,6 +50,7 @@ let input = { x: 0, z: 0 },
   origin,
   cameraDrag = null,
   bore = null,
+  keyTilt = 0,
   aiming = null,
   popups = []
 try {
@@ -202,6 +203,7 @@ function clearInput() {
   held = {}
   queued = {}
   delayedAttack = 0
+  keyTilt = 0
   stickID = cameraDrag = bore = aiming = null
   if (view) view.aimBomb = false
   if (run) run.w.looking = run.w.diving = false
@@ -234,8 +236,8 @@ function setWorld(w) {
         ? '鳥居を守る獄門将軍を倒せ'
         : w.d === 1
           ? coarse.matches
-            ? '爆弾をタップで投げる　長押しで狙う'
-            : '<kbd>WASD</kbd> 移動　<kbd>B</kbd> 爆弾・長押しで照準　<kbd>F</kbd> 土遁'
+            ? '土遁＋左スティックで横穴　爆弾は長押しで狙う'
+            : '<kbd>WASD</kbd> 移動　<kbd>B</kbd> 爆弾・長押しで照準　<kbd>F</kbd> 水平掘り'
           : '勾玉を3つ集めるか、島の底を掘り抜け',
     0,
   )
@@ -361,7 +363,7 @@ function help() {
     ],
     [
       'down',
-      '<strong>「真下」で足元に縦穴</strong>。<strong>「土遁」を長押し</strong>で土中を進む。指を上下左右に動かして進路を調整。地中の淡い光は空洞の手掛かり。灰色の硬岩は繰り返し削ろう。',
+      '<strong>「土遁」を長押しで水平掘り。</strong> 左スティックを倒した方向、止まっていれば忍者の正面に進む。黄色い矢印が進む方向。土遁の指を上下にずらすと斜めに掘り、元の位置で水平に戻る。足元に縦穴を掘るには<strong>「真下」</strong>。',
     ],
     [
       'jump',
@@ -386,7 +388,7 @@ function help() {
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。B を押したまま狙って離すと爆弾。クリックで掘削、F 長押しで土遁、Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。B を押したまま狙って離すと爆弾。クリックで掘削、F 長押しで水平掘り。WASD で進行方向、F を押しながら上下矢印で傾きを調整。F を離すと傾きが戻る。Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -904,20 +906,52 @@ function labels(dt) {
       tip.restore()
     }
   }
-  if (held.dig || pressed.KeyF || pressed.KeyX || bore) {
-    const aim = run.aim(pressed.KeyX ? 'up' : 'dig', bore?.tilt)
-    const [x, y] = aim ? view.project(aim, 0) : [w / 2, h / 2]
-    tip.save()
-    tip.translate(x, y)
-    tip.beginPath()
-    tip.arc(0, 0, 7, 0, TAU)
-    tip.strokeStyle = '#16151d99'
-    tip.lineWidth = 4
-    tip.stroke()
-    tip.strokeStyle = aim ? '#ffd15e' : '#fff'
-    tip.lineWidth = 2
-    tip.stroke()
-    tip.restore()
+  if (
+    (held.dig || pressed.KeyF || pressed.KeyX) &&
+    !view.aimBomb &&
+    !p.strike &&
+    !p.dash &&
+    !run.w.diving
+  ) {
+    const tilt = pressed.KeyX ? -Math.PI / 2 : (bore?.tilt ?? keyTilt)
+    if (Math.abs(tilt) < 1.48) {
+      const angle = p.ang + yaw
+      const [cx, cy] = view.project(p, 0.85)
+      const r = clamp(Math.min(w, h) * 0.27, 70, 138)
+      const side = Math.sin(angle),
+        back = Math.cos(angle)
+      tip.save()
+      tip.translate(cx + side * r, cy + back * r * 0.8)
+      tip.rotate(Math.atan2(back, side))
+      tip.beginPath()
+      tip.moveTo(13, 0)
+      tip.lineTo(-9, 10)
+      tip.lineTo(-5, 0)
+      tip.lineTo(-9, -10)
+      tip.closePath()
+      tip.lineJoin = 'round'
+      tip.lineWidth = 4
+      tip.strokeStyle = '#131724'
+      tip.stroke()
+      tip.fillStyle = '#ffda62'
+      tip.fill()
+      tip.restore()
+    }
+    const aim = run.aim(pressed.KeyX ? 'up' : 'dig', tilt)
+    if (aim) {
+      const [x, y] = view.project(aim, 0)
+      tip.save()
+      tip.translate(x, y)
+      tip.beginPath()
+      tip.arc(0, 0, 7, 0, TAU)
+      tip.strokeStyle = '#16151d99'
+      tip.lineWidth = 4
+      tip.stroke()
+      tip.strokeStyle = '#ffd15e'
+      tip.lineWidth = 2
+      tip.stroke()
+      tip.restore()
+    }
   }
   guides(tip, view, run)
   for (let j = popups.length - 1; j >= 0; j--) {
@@ -955,7 +989,20 @@ function updateHUD(dt) {
   }
   $('travel').hidden = !(p.boring > 0 || p.climbing)
   if (!$('travel').hidden) {
-    ui('axis', p.climbing ? '壁登り' : p.borePitch > 1.18 ? '潜行' : p.borePitch < -1.18 ? '浮上' : '土遁')
+    ui(
+      'axis',
+      p.climbing
+        ? '壁登り'
+        : p.borePitch > 1.48
+          ? '真下'
+          : p.borePitch < -1.48
+            ? '真上'
+            : p.borePitch > 0
+              ? '斜め下'
+              : p.borePitch < 0
+                ? '斜め上'
+                : '水平掘り',
+    )
     ui('volume', Math.round(p.dug) + ' m³')
   }
   ui('altitude', (p.y >= 0 ? '標高 ' : '地下 ') + Math.round(Math.abs(p.y)) + ' m')
@@ -1041,12 +1088,22 @@ function controls(dt) {
   const x = input.x + Number(!!pressed.KeyD) - Number(!!pressed.KeyA)
   const z = input.z + Number(!!pressed.KeyS) - Number(!!pressed.KeyW)
   const w = run.w
-  w.yaw += (Number(!!pressed.ArrowRight) - Number(!!pressed.ArrowLeft)) * dt * 2.65
-  w.pitch = clamp(
-    w.pitch + (Number(!!pressed.ArrowDown) - Number(!!pressed.ArrowUp)) * dt * 1.9,
-    -1.43,
-    1.43,
-  )
+  const turn = (Number(!!pressed.ArrowRight) - Number(!!pressed.ArrowLeft)) * dt * 2.65
+  const incline = (Number(!!pressed.ArrowDown) - Number(!!pressed.ArrowUp)) * dt * 1.9
+  let heading
+  if (pressed.KeyF && !aiming) {
+    keyTilt = clamp(keyTilt + incline, -Math.PI / 2, Math.PI / 2)
+    if (turn) heading = w.p.ang - turn
+  } else {
+    w.yaw += turn
+    w.pitch = clamp(w.pitch + incline, -1.43, 1.43)
+  }
+  // Only apply new drag deltas. Releasing the stick must preserve its
+  // most recent heading, even after the other thumb has steered the drill.
+  if (bore && bore.turn !== bore.applied) {
+    heading = w.p.ang - (bore.turn - bore.applied)
+    bore.applied = bore.turn
+  }
   const r = Math.max(1, Math.hypot(x, z)),
     c = Math.cos(w.yaw),
     s = Math.sin(w.yaw)
@@ -1057,11 +1114,12 @@ function controls(dt) {
     down: held.down || pressed.KeyQ,
     up: pressed.KeyX,
     dig: held.dig || pressed.KeyF,
-    tilt: bore?.tilt,
+    heading,
+    tilt: bore?.tilt ?? keyTilt,
     ...queued,
   }
   w.diving = !!a.down
-  w.looking = !!(aiming || cameraDrag?.moved || pressed.ArrowDown || pressed.ArrowUp || bore)
+  w.looking = !!(aiming || cameraDrag?.moved || pressed.ArrowDown || pressed.ArrowUp || a.dig)
   queued = {}
   if (a.attack && run.w.p.cd <= dt) delayedAttack = 0
   else delayedAttack -= dt
@@ -1173,29 +1231,23 @@ for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down']) {
     resumeAudio()
     el.setPointerCapture(e.pointerId)
     held[a] = true
-    if (a === 'dig')
-      bore = { x: e.clientX, y: e.clientY, start: run.w.pitch, tilt: run.w.pitch, yaw: run.w.yaw }
+    if (a === 'dig') bore = { x: e.clientX, y: e.clientY, tilt: 0, turn: 0, applied: 0 }
     activate(a)
     el.classList.add('pressed')
   }
   el.onpointermove = (e) => {
     if (!bore || a !== 'dig' || !el.hasPointerCapture(e.pointerId)) return
-    const dy = e.clientY - bore.y
-    if (Math.abs(dy) > 5 || Math.abs(e.clientX - bore.x) > 6) {
-      bore.tilt = clamp(bore.start + dy * 0.02, -Math.PI / 2, Math.PI / 2)
-      run.w.pitch = clamp(bore.tilt, -1.43, 1.43)
-      run.w.yaw = bore.yaw + (e.clientX - bore.x) * 0.01
-    }
+    // Keep ordinary thumb movement on a long press horizontal.
+    const offset = (d) => Math.sign(d) * Math.max(0, Math.abs(d) - 12)
+    bore.tilt = clamp(offset(e.clientY - bore.y) * 0.025, -Math.PI / 2, Math.PI / 2)
+    bore.turn = offset(e.clientX - bore.x) * 0.016
   }
   el.onpointerup =
     el.onlostpointercapture =
     el.onpointercancel =
       () => {
         held[a] = false
-        if (a === 'dig' && bore) {
-          if (Math.abs(run.w.pitch) > 1.02) run.w.pitch = 0.3
-          bore = null
-        }
+        if (a === 'dig') bore = null
         el.classList.remove('pressed')
       }
   el.onclick = (e) => {
@@ -1279,6 +1331,7 @@ addEventListener('keydown', (e) => {
 })
 addEventListener('keyup', (e) => {
   if (e.code === 'KeyB') releaseAim('key', true)
+  if (e.code === 'KeyF') keyTilt = 0
   pressed[e.code] = false
   if (actionKeys[e.code]) $(actionKeys[e.code])?.classList.remove('pressed')
 })

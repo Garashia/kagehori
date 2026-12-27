@@ -139,13 +139,13 @@ test('biomes repeat, depth scales enemies and switching islands keeps equipment'
   }
 })
 
-test('horizontal drilling cuts a walkable gallery and respects camera yaw and tap reach', () => {
+test('horizontal drilling cuts a walkable gallery and respects facing and tap reach', () => {
   const r = arena(1, (x, y, z) => Math.max(-y, -z - 1.77, x - 3.24, y - 4.2))
   const { p } = r.w
   p.ki = 0
-  r.w.yaw = Math.PI / 2
+  p.ang = Math.PI / 2
   near(r.aim('dig', 0).x, 3.24)
-  r.w.yaw = 0
+  p.ang = Math.PI
   near(r.aim('dig', 0).z, -1.77)
   near(r.aim('up').y, 4.2)
   for (let i = 0; i < 52; i++) r.step(dt, { ...still, dig: true, tilt: 0 })
@@ -169,15 +169,132 @@ test('horizontal drilling cuts a walkable gallery and respects camera yaw and ta
   assert.ok(!r.land.get(p.x, roof.y + 0.4, p.z))
 })
 
-test('default pitch bores forward and down from the generated starting plateau', () => {
-  const r = load(create(42)),
-    p = r.w.p
+test('a quick dig on the starting plateau leaves the ground under the ninja intact', () => {
+  const r = load(create(42))
   r.w.enemies = []
+  const { p } = r.w
   const start = { ...p }
-  for (let i = 0; i < 80; i++) r.step(dt, { ...still, dig: true })
-  assert.ok(p.y < start.y - 2 && p.z < start.z - 3)
-  assert.ok(r.w.strokes.length > 1 && p.dug > 5)
-  assert.ok(!r.land.get(p.x, p.y + 0.8, p.z))
+  r.step(dt, { ...still, dig: true })
+  for (let i = 0; i < 59; i++) r.step(dt, still)
+  near(r.land.surface(start.x, start.z), start.y, 0.05)
+  near(p.y, start.y, 0.1)
+  assert.ok(p.grounded)
+})
+
+test('holding dig on an empty flat floor ignores camera angles and never digs a trench', () => {
+  const height = 0.137 // Between density samples, like the floor in a real cave.
+  for (const [pitch, yaw] of [
+    [0.312, 0],
+    [1.43, 1.2],
+    [-1.43, -2.4],
+  ]) {
+    const r = arena(1, (x, y) => height - y)
+    Object.assign(r.w, { pitch, yaw })
+    const { p } = r.w
+    p.y = height
+    p.ang = -0.75
+    const d = r.direction('dig')
+    near(d.y, 0, 1e-6)
+    near(d.x, Math.sin(p.ang), 1e-6)
+    near(d.z, Math.cos(p.ang), 1e-6)
+    for (let i = 0; i < 60; i++) r.step(dt, { ...still, dig: true })
+    assert.ok(p.x * d.x + p.z * d.z > 4)
+    near(p.x * d.z - p.z * d.x, 0)
+    near(p.y, height)
+    near(r.land.surface(p.x, p.z), height)
+    near(r.land.surface(0, 0), height)
+    assert.ok(p.grounded)
+  }
+})
+
+test('holding dig without steering stops at a drop', () => {
+  const r = arena(1, (x, y, z) => Math.min(-y, z + 3.2))
+  const { p } = r.w
+  for (let i = 0; i < 60; i++) r.step(dt, { ...still, dig: true })
+  assert.ok(p.z < -1 && p.z > -3.2)
+  near(p.y, 0)
+  assert.ok(p.grounded)
+})
+
+test('the drill keeps a level heading after breaking through a thin wall', () => {
+  const r = arena(1, (x, y, z) => Math.max(-y, 0.4 - Math.abs(z + 1.6)))
+  const { p } = r.w
+  assert.ok(r.land.get(0, 0.8, -1.6))
+  for (let i = 0; i < 60; i++) r.step(dt, { ...still, dig: true })
+  assert.ok(!r.land.get(0, 0.8, -1.6))
+  assert.ok(p.z < -3 && p.dug > 0)
+  near(p.y, 0)
+  for (const stroke of r.w.strokes) near(stroke[1], stroke[4], 0.001)
+  // Sample the floor from inside the tunnel, below the remaining overhang.
+  for (let z = 0; z > -7; z -= 0.5) near(r.land.surface(0, z, 0.8), 0)
+})
+
+test('dig follows the ninja through solid rock even with the camera pointed elsewhere', () => {
+  const r = arena(1, (x, y) => Math.max(-y, x - 1.6))
+  const { p } = r.w
+  r.w.pitch = 1.43
+  r.w.yaw = -Math.PI / 2
+  p.ang = Math.PI / 2
+  near(r.aim('dig').x, 1.6)
+  for (let i = 0; i < 60; i++) r.step(dt, { ...still, dig: true })
+  assert.ok(p.x > 4 && p.dug > 5)
+  near(p.z, 0)
+  near(p.y, 0)
+  for (let x = 2; x <= 4; x += 0.4) {
+    assert.ok(!r.land.get(x, 0.2, 0) && !r.land.get(x, 1.5, 0))
+    assert.ok(r.land.get(x, -0.1, 0))
+  }
+})
+
+test('movement steers a level tunnel and releasing the stick keeps the last heading', () => {
+  const r = arena(1, (x, y) => Math.max(-y, -x - 1.6))
+  const { p } = r.w
+  p.ang = Math.PI / 2
+  r.w.pitch = -1.43
+  for (let i = 0; i < 60; i++) r.step(dt, { x: i < 20 ? -1 : 0, z: 0, dig: true })
+  assert.ok(p.x < -4)
+  near(p.y, 0)
+  near(p.z, 0)
+  near(r.direction('dig').x, -1)
+  assert.ok(!r.land.get(-4, 1, 0))
+})
+
+test('steering a drill rotates its side cut, with movement taking priority over fine turns', () => {
+  const r = arena(1, (x, y) => Math.max(-y, x - 1.5))
+  const { p } = r.w
+  p.equip[0].mods = [11]
+  r.refresh()
+  r.step(dt, { ...still, dig: true, heading: Math.PI / 2 })
+  const fork = r.w.strokes.at(-1)
+  near(fork[3] - fork[0], 0)
+  near(fork[5] - fork[2], 1.3)
+  near(p.ang, Math.PI / 2)
+  r.step(dt, { x: 0, z: 1, dig: true, heading: -Math.PI / 2 })
+  r.step(dt, { ...still, dig: true })
+  near(p.ang, 0)
+  near(r.w.yaw, 0)
+})
+
+test('horizontal drilling cannot stop gravity in midair', () => {
+  const r = arena()
+  const { p } = r.w
+  Object.assign(p, { grounded: false, y: 6, vy: -8, boreTime: 0.27 })
+  for (let i = 0; i < 10; i++) r.step(dt, { ...still, dig: true })
+  assert.ok(p.vy < -8 && p.y < 4.65)
+})
+
+test('explicit tilt still drills diagonally and the dedicated shaft control stays vertical', () => {
+  for (const down of [false, true]) {
+    const r = arena()
+    const { p } = r.w
+    r.w.pitch = -1.43
+    const input = down ? { down: true } : { dig: true, tilt: 0.55 }
+    for (let i = 0; i < 45; i++) r.step(dt, { ...still, ...input })
+    assert.ok(p.y < -1 && p.dug > 0)
+    near(p.x, 0)
+    if (down) near(p.z, 0)
+    else assert.ok(p.z < -2)
+  }
 })
 
 test('mining an explosive vein propagates once, heals, pays gold and cannot double-hit', () => {
@@ -579,7 +696,7 @@ test('save and resume reconstruct density and wear from strokes and retain pendi
   assert.deepEqual(snapshot(restored.w), snapshot(r.w))
 })
 
-test('looking straight up or using the ascent button lets the ninja walk out of a deep shaft', () => {
+test('tilting the drill straight up or using the ascent button lets the ninja exit a deep shaft', () => {
   for (const input of [{ dig: true, tilt: -1.56 }, { up: true }]) {
     const r = load(create(42)),
       p = r.w.p,
