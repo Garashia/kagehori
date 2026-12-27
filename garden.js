@@ -1,32 +1,36 @@
-// Sculpted surface props. Each item is one rigid mesh, independently hideable
-// when its supporting voxel is removed. All copies share GPU resources.
+// Rigid, seasonally tinted props share baked geometry. Keep the order of
+// world.decor so each prop can disappear when its supporting soil crumbles.
 import * as T from 'three'
 
 const shared = new Map()
-const surface = new T.MeshStandardMaterial({
+const surface = new T.MeshLambertMaterial({
   vertexColors: true,
-  roughness: 0.93,
-  flatShading: true,
+  flatShading: false,
   side: T.DoubleSide,
 })
 const tau = 2 * Math.PI
 
-function build(kind) {
+function build(kind, season, variant) {
   const vertices = [],
     colours = [],
     colour = new T.Color()
-  let seed = 34877
+  let seed = 34877 + variant * 143341
   function random() {
     seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
     return seed / 4294967296
   }
+  const leafNormals = new Map()
   function facet(c, ...corners) {
     colour.setHex(c)
     if (c === 0xffca54) colour.multiplyScalar(2.7)
     for (let i = 2; i < corners.length; i++) {
       for (const p of [corners[0], corners[i - 1], corners[i]]) {
+        if (p.normal) leafNormals.set(vertices.length, p.normal)
         vertices.push(...p)
-        colours.push(colour.r, colour.g, colour.b)
+        if (p.tint) {
+          const shade = new T.Color(p.tint)
+          colours.push(shade.r, shade.g, shade.b)
+        } else colours.push(colour.r, colour.g, colour.b)
       }
     }
   }
@@ -83,189 +87,210 @@ function build(kind) {
       facet(random() > 0.64 ? palette[3] : palette[2], top, ridge[j], ridge[i])
     }
   }
+  // Scalloped foliage patches use smooth crown normals. Their branching
+  // structure stays readable in silhouette, including on the CPU renderer.
+  function spray(x, y, z, w, h, d, palette, n = 6) {
+    const [shade, body, lit, glint] = palette
+    const edge = [],
+      ridge = [],
+      phase = tau * random()
+    function leaf(u, v, t, tint) {
+      const pt = [x + u * w, y + v * h, z + t * d]
+      pt.normal = new T.Vector3(u, v * 1.66 + 0.33, t).normalize().toArray()
+      pt.tint = tint
+      return pt
+    }
+    const top = leaf(random() * 0.35 - 0.19, 1, 0.06, glint),
+      low = leaf(0.05, -0.86, -0.17, shade)
+    for (let i = 0; i < n; i++) {
+      const a = phase + (i * tau) / n,
+        r = 0.85 + random() * 0.27
+      edge.push(
+        leaf(
+          Math.sin(a) * r,
+          random() * 0.4 - (n === 5 ? 0.206 : 0.54),
+          Math.cos(a) * r,
+          i % 3 ? body : shade,
+        ),
+      )
+      const t = a + 0.34,
+        q = 0.67 + random() * 0.22
+      ridge.push(
+        leaf(Math.sin(t) * q, random() * 0.36 + 0.26, Math.cos(t) * q, random() > 0.26 ? lit : glint),
+      )
+    }
+    for (let i = 0; i < n; i++) {
+      const j = (i + 1) % n
+      if (n === 5) {
+        facet(body, edge[j], edge[i], low)
+        facet(lit, edge[i], edge[j], top)
+        continue
+      }
+      facet(body, edge[i], edge[j], ridge[j], ridge[i])
+      facet(body, edge[j], edge[i], low)
+      facet(lit, ridge[i], ridge[j], top)
+    }
+  }
   function tree() {
     const pine = kind === 'pine',
-      flower = kind === 'sakura'
-    const wood = flower ? [0x573751, 0x43283e, 0x6e475e] : [0x653f36, 0x4b3439, 0x835039]
-    for (const s of [-1, 1])
-      limb(
-        [
-          [s * 0.11, 0.45, 0, 0.235],
-          [s * 0.74, -0.05, s * 0.18, 0.039],
-        ],
-        wood,
-        4,
-      )
-    const foliage = pine
-      ? [
-          [0x0a4348, 0x10655d, 0x18866a, 0x409868],
-          [0x134f52, 0x157961, 0x42a46f, 0x7dbb60],
-          [0x103944, 0x175554, 0x21846d, 0x589758],
-        ]
-      : flower
+      cherry = kind === 'sakura' && season !== 1
+    const warm = kind === 'maple' || season === 1
+    const bark =
+      season === 3
+        ? [0x5d5172, 0x4d3b58, 0x76678b]
+        : pine
+          ? [0x583237, 0x37273a, 0x7d4540]
+          : [0x5a3047, 0x38213b, 0x73424c]
+    const palettes =
+      season === 3
         ? [
-            [0xc34a78, 0xff7ea2, 0xffb9ce, 0xffdce6],
-            [0xec7899, 0xffaac8, 0xffd6e6, 0xfff6ed],
-            [0xb93976, 0xf86797, 0xff9ab5, 0xffbfcf],
+            [0x26517f, 0x427ca6, 0xbef3ff, 0xffffff],
+            [0x5176a8, 0x8fcbef, 0xd7fbff, 0xffffff],
+            [0x24516e, 0x536faf, 0x9ed7ee, 0xeaffff],
           ]
-        : [
-            [0x8a163b, 0xce2136, 0xff462d, 0xff8330],
-            [0xbc2531, 0xf94225, 0xff6821, 0xffac30],
-            [0x73163b, 0xae1b39, 0xe82b36, 0xff592c],
-          ]
-    if (pine) {
+        : season === 2
+          ? pine
+            ? [
+                [0x162446, 0x274296, 0x3e73a3, 0x5cc9c4],
+                [0x252265, 0x3558ae, 0x4d80b0, 0x62d2d2],
+                [0x222054, 0x2f4186, 0x6d7ddd, 0xb8d1ff],
+              ]
+            : [
+                [0x68289e, 0x9743c8, 0xf182ef, 0xffc8f6],
+                [0x473087, 0x834dcc, 0xc787fd, 0xe8d4ff],
+                [0x53226d, 0x7a3baf, 0xcc56d6, 0xfba2fb],
+              ]
+          : pine
+            ? [
+                [0x143b4d, 0x166250, 0x329e64, 0x81cd63],
+                [0x133547, 0x145858, 0x178c6d, 0x59c797],
+                [0x113345, 0x175052, 0x228574, 0x45b77a],
+              ]
+            : warm
+              ? [
+                  [0x85123a, 0xc11438, 0xf93c2c, 0xff9832],
+                  [0xaf152e, 0xea3322, 0xff7726, 0xffc147],
+                  [0x8e1937, 0xc01d39, 0xff432c, 0xff9227],
+                ]
+              : [
+                  [0xc34779, 0xf5719b, 0xffb3c5, 0xfff0df],
+                  [0xd85182, 0xff92b6, 0xffd5e5, 0xfff9f3],
+                  [0xa62e69, 0xef568b, 0xff9abb, 0xffd7ec],
+                ]
+    const side = variant === 1 ? -1 : 1
+    const bend = (pine ? 0.89 : 0.51) * side
+    const tall = variant === 2 ? 1.068 : variant === 1 ? 0.936 : 1
+    const trunk = [
+      [0, -0.26, 0, 0.42],
+      [-0.21 * bend, 0.49, 0.04, 0.334],
+      [-0.42 * bend, 1.27, 0.03, 0.266],
+      [-0.24 * bend, 2.16, -0.12, 0.229],
+      [0.54 * bend, 3.08, -0.02, 0.199],
+      [0.96 * bend, 3.57, 0.07, 0.17],
+      [0.87 * bend, 4.4, 0.12, 0.129],
+      [1.56 * bend, 5.21, -0.041, 0.105],
+      [1.77 * bend, 5.82, -0.14, 0.047],
+    ]
+    for (const p of trunk) p[1] *= tall
+    limb(trunk, bark, 6)
+    for (let j = 0; j < 4; j++) {
+      const angle = j * 1.57 + random() * 0.4,
+        u = Math.cos(angle),
+        v = Math.sin(angle)
       limb(
         [
-          [0, -0.16, 0, 0.425],
-          [-0.41, 1.28, -0.05, 0.276],
-          [-0.12, 2.55, 0.11, 0.248],
-          [0.9, 3.39, 0.02, 0.226],
-          [0.76, 4.41, -0.15, 0.16],
-          [1.74, 5.32, 0, 0.121],
-          [1.93, 6.18, 0.12, 0.06],
+          [-0.081 * bend, 0.44, 0.03, 0.171],
+          [u * 0.34, 0.163, v * 0.34, 0.113],
+          [u * 0.84, -0.108, v * 0.84, 0.043],
         ],
-        wood,
-      )
-      limb(
-        [
-          [-0.12, 2.33, 0.11, 0.171],
-          [-1.54, 2.64, 0.03, 0.115],
-          [-2.17, 3.24, 0.01, 0.05],
-        ],
-        wood,
+        bark,
         4,
       )
-      limb(
-        [
-          [0.67, 3.22, 0.08, 0.143],
-          [1.7, 3.01, 0.36, 0.101],
-          [2.44, 3.61, 0.5, 0.05],
-        ],
-        wood,
-        4,
-      )
-      limb(
-        [
-          [0.84, 4.16, -0.09, 0.119],
-          [-0.03, 4.25, -0.66, 0.085],
-          [-0.65, 4.72, -0.81, 0.034],
-        ],
-        wood,
-        4,
-      )
-      limb(
-        [
-          [1.61, 5.17, 0.01, 0.102],
-          [2.54, 4.78, -0.44, 0.079],
-          [3.25, 5.08, -0.62, 0.032],
-        ],
-        wood,
-        4,
-      )
-      limb(
-        [
-          [0.85, 3.44, 0, 0.117],
-          [0.17, 3.77, 1.16, 0.084],
-          [0.09, 4.15, 1.46, 0.04],
-        ],
-        wood,
-        4,
-      )
-      for (const [x, y, z, w, d, k] of [
-        [-2.12, 3.22, 0.04, 1.52, 1.07, 2],
-        [-1.58, 3.52, -0.24, 1.05, 0.91, 1],
-        [2.44, 3.52, 0.42, 1.58, 1.09, 2],
-        [2.9, 3.79, 0.53, 1.06, 0.88, 0],
-        [0.01, 4.14, 1.33, 1.32, 1.14, 0],
-        [-0.64, 4.75, -0.73, 1.77, 1.16, 0],
-        [-1.08, 5.03, -0.78, 0.95, 0.71, 1],
-        [3.17, 5.09, -0.66, 1.47, 1.14, 1],
-        [1.7, 5.99, 0, 2.09, 1.47, 0],
-        [2.45, 6.28, 0.21, 1.22, 1.02, 1],
-        [1.25, 6.51, -0.03, 1.21, 0.91, 1],
-      ])
-        cluster(x, y, z, w, 0.31 + w * 0.134, d, foliage[k], 7)
-    } else {
-      const flip = flower ? -1 : 1
-      limb(
-        [
-          [0, -0.14, 0, 0.421],
-          [0.35 * flip, 1.67, -0.1, 0.331],
-          [-0.27 * flip, 3.28, 0.15, 0.239],
-          [-0.22 * flip, 4.69, 0.17, 0.141],
-          [0.51 * flip, 5.85, 0, 0.071],
-        ],
-        wood,
-        6,
-      )
-      limb(
-        [
-          [0.26 * flip, 1.57, 0, 0.22],
-          [1.41 * flip, 2.57, 0.54, 0.152],
-          [2.57 * flip, 3.65, 0.33, 0.069],
-        ],
-        wood,
-      )
-      limb(
-        [
-          [-0.23 * flip, 3.12, 0.12, 0.193],
-          [-1.99 * flip, 3.64, -0.21, 0.122],
-          [-2.45 * flip, 4.27, -0.31, 0.046],
-        ],
-        wood,
-      )
-      limb(
-        [
-          [-0.21 * flip, 3.14, 0.13, 0.14],
-          [0.14 * flip, 3.55, 1.64, 0.086],
-          [-0.36 * flip, 3.99, 1.91, 0.04],
-        ],
-        wood,
-      )
-      limb(
-        [
-          [0.09, 2.54, 0, 0.133],
-          [0.35 * flip, 3.08, -1.27, 0.091],
-          [1.02 * flip, 4.31, -1.8, 0.052],
-        ],
-        wood,
-      )
-      limb(
-        [
-          [-0.25 * flip, 4.06, 0.13, 0.117],
-          [-0.92 * flip, 4.73, 1.1, 0.059],
-          [-1.3 * flip, 5.41, 1.23, 0.024],
-        ],
-        wood,
-      )
-      for (const [x, y, z, w, h, d, k] of [
-        [2.71, 3.82, 0.21, 1.41, 0.84, 1.42, 2],
-        [1.58, 4.38, 0.66, 1.82, 1.06, 1.37, 0],
-        [1.18, 4.48, -1.72, 1.74, 0.92, 1.44, 2],
-        [-0.77, 4.98, -1.75, 1.84, 0.98, 1.42, 0],
-        [-2.39, 4.32, -0.31, 1.74, 0.96, 1.71, 2],
-        [-1.84, 5.04, 0.3, 1.48, 1.16, 1.27, 0],
-        [-0.36, 4.11, 1.97, 1.53, 0.84, 1.29, 2],
-        [-1.26, 5.39, 1.41, 1.55, 0.94, 1.36, 1],
-        [0.68, 5.42, 1.06, 1.65, 1.11, 1.43, 0],
-        [-0.66, 5.89, -0.3, 1.89, 1.12, 1.72, 0],
-        [1.61, 5.76, -0.32, 1.44, 1.26, 1.49, 1],
-        [0.31, 6.41, 0.1, 1.57, 1.01, 1.53, 1],
-      ]) {
-        cluster(x * flip, y, z, w, h, d, foliage[k])
-        for (let i = 0; i < 3; i++) {
-          const a = tau * random(),
-            u = x * flip + w * Math.cos(a),
-            v = y - h * (0.24 + random() * 0.85),
-            l = z + d * Math.sin(a)
-          facet(
-            foliage[k][3],
-            [u - 0.144, v + 0.16, l],
-            [u + 0.074, v - 0.09, l - 0.136],
-            [u + 0.12, v + 0.19, l + 0.19 * Math.cos(a)],
-          )
+    }
+    function crown(x, y, z, width, palette) {
+      const h = width * (pine ? 0.265 : cherry ? 0.56 : 0.426)
+      spray(x, y, z, width, h, width * (pine ? 0.71 : 0.863), palette, 7)
+      const phase = random() * tau
+      // Secondary tufts and isolated sprays provide a soft, broken edge.
+      for (let j = 0; j < 3; j++) {
+        const angle = phase + (j * tau) / 3,
+          ux = Math.cos(angle),
+          uz = Math.sin(angle)
+        const u = x + ux * width * 0.675,
+          v = y + h * (random() * 0.63 - 0.37),
+          e = z + uz * width * 0.67
+        const size = width * (0.509 + random() * 0.17)
+        spray(u, v, e, size, h * 0.803, size * 0.929, palette, 5)
+        for (let k = 0; k < 2; k++) {
+          const a = angle + k * 0.82 - 0.41
+          const px = u + size * Math.cos(a) * 0.89,
+            py = v - h * 0.199,
+            pz = e + size * Math.sin(a) * 0.82
+          const drop = (pine ? 0.052 : 0.134) + random() * (cherry ? 0.352 : 0.119)
+          const lx = px + 0.096 * Math.cos(a),
+            lz = pz + 0.096 * Math.sin(a)
+          const tips = [lx, py - drop, lz]
+          facet(palette[1], [px - 0.11, py + 0.091, pz], [px + 0.099, py - 0.04, pz + 0.051], tips)
+          if (!pine) {
+            facet(palette[2], [px, py + 0.054, pz - 0.109], [px, py - 0.015, pz + 0.15], tips)
+            if (cherry && random() < 0.64) {
+              const r = 0.14 + random() * 0.086
+              const o = py - drop + 0.067
+              facet(
+                palette[3],
+                [lx - r, o, lz],
+                [lx, o - r * 0.68, lz + 0.061],
+                [lx + r, o, lz],
+                [lx, o + r, lz - 0.044],
+              )
+              facet(
+                palette[2],
+                [lx - r * 0.16, o, lz - r],
+                [lx - 0.039, o - r * 0.72, lz],
+                [lx + r * 0.09, o, lz + r],
+                [lx, o + r, lz + 0.061],
+              )
+            }
+          }
         }
       }
+    }
+    // Angle and reach vary per tree; each branch ends in a leaf cluster.
+    const branches = pine
+      ? [
+          [3, 3.08, 2.19, 2.75, 1.174, 2],
+          [4, 0.26, 2.03, 3.44, 1.194, 2],
+          [5, 1.93, 1.38, 4.06, 1.152, 1],
+          [5, 3.42, 1.58, 4.55, 1.286, 0],
+          [6, -0.37, 1.81, 4.88, 1.277, 1],
+          [7, 2.53, 0.97, 5.56, 1.34, 0],
+          [8, 0.32, 0.57, 5.99, 1.346, 1],
+        ]
+      : [
+          [3, 0.28, 2.56, 3.71, 1.247, 2],
+          [4, 3.23, 2.62, 4.01, 1.241, 0],
+          [4, 1.86, 1.84, 4.13, 1.236, 2],
+          [4, -0.86, 1.96, 4.44, 1.397, 2],
+          [5, 0.51, 1.54, 4.89, 1.532, 0],
+          [6, -2.45, 1.58, 5.11, 1.395, 0],
+          [6, 2.34, 1.673, 5.326, 1.247, 1],
+          [7, -0.38, 1.27, 5.737, 1.208, 1],
+          [8, 2.64, 0.54, 6.121, 1.414, 0],
+        ]
+    for (const [i, angle, length, level, width, k] of branches) {
+      const [x, y, z] = trunk[i]
+      const a = angle + random() * 0.41 - 0.22,
+        L = length * (random() * 0.19 + 0.885)
+      const u = Math.cos(a) * side,
+        v = Math.sin(a),
+        h = (level - 0.11 + random() * 0.22) * tall
+      const tx = x + u * L,
+        tz = z + v * L
+      const radius = i < 5 ? 0.148 : i < 7 ? 0.109 : 0.078
+      const fork = [x + u * L * 0.61, (y + h) * 0.5 - (pine ? 0.32 : 0.08), z + v * L * 0.61, radius * 0.59]
+      limb([[x, y, z, radius], fork, [tx, h, tz, 0.028]], bark, 4)
+      if (i < 6) limb([fork, [tx - v * 0.371, h + 0.131, tz + u * 0.434, 0.019]], bark, 3)
+      crown(tx, h, tz, width, palettes[k])
     }
   }
   function lantern() {
@@ -274,7 +299,19 @@ function build(kind) {
       moss = 0xa4b486
     let last
     function level(y, r, c) {
-      const ring = square(y, r)
+      const ring = []
+      for (const [u, v] of [
+        [-1, 1],
+        [0, 1],
+        [1, 1],
+        [1, 0],
+        [1, -1],
+        [0, -1],
+        [-1, -1],
+        [-1, 0],
+      ]) {
+        ring.push([r * u, y + (r > 0.3 && u * v ? 0.061 : 0), r * v])
+      }
       if (last) join(last, ring, c)
       last = ring
     }
@@ -282,7 +319,7 @@ function build(kind) {
       return circle(4, 0, y, 0, r * Math.SQRT2, -Math.PI / 4)
     }
     const sections = [
-      [-0.035, 0.241],
+      [-0.142, 0.241],
       [0.11, 0.241, slate],
       [0.202, 0.12, moss],
       [0.583, 0.1, stone],
@@ -313,19 +350,19 @@ function build(kind) {
         )
       }
     level(1.052, 0.166)
-    level(1.097, 0.367, slate)
-    level(1.165, 0.363, stone)
-    level(1.236, 0.181, moss)
+    level(1.084, 0.367, slate)
+    level(1.142, 0.363, stone)
+    level(1.196, 0.187, moss)
     level(1.347, 0.058, slate)
     cluster(0, 1.409, 0, 0.087, 0.109, 0.087, [slate, stone, moss, stone], 4)
   }
   function banner() {
-    const pole = 0x50333a,
+    const pole = 0x41273c,
       gold = 0xf8ba49,
       ivory = 0xffecb9
     limb(
       [
-        [0, 0, 0, 0.061],
+        [0, -0.17, 0, 0.061],
         [0, 3.48, 0, 0.052],
       ],
       pole,
@@ -340,6 +377,15 @@ function build(kind) {
       4,
     )
     cluster(0, 3.46, 0, 0.089, 0.16, 0.09, [pole, gold, gold, ivory], 4)
+    for (const y of [0.601, 3.24])
+      limb(
+        [
+          [0, y, 0, 0.074],
+          [0, y + 0.097, 0, 0.074],
+        ],
+        gold,
+        5,
+      )
     for (const x of [0.186, 0.511, 0.858])
       facet(ivory, [x - 0.044, 3.136, 0], [x + 0.044, 3.136, 0], [x + 0.044, 3.24, 0], [x - 0.044, 3.24, 0])
     let prev
@@ -377,46 +423,61 @@ function build(kind) {
     }
   }
   function meadow() {
-    for (let i = 0; i < 21; i++) {
-      const x = random() * 1.15 - 0.575,
-        z = random() * 0.77 - 0.385,
-        h = random() * 0.23 + 0.114
-      const xt = x + random() * 0.26 - 0.13,
-        zt = z + random() * 0.26 - 0.13
-      facet(
-        [0x4ba458, 0x87c65a, 0xc7dc6c, 0x328c5c][i % 4],
-        [x - 0.061, -0.015, z],
-        [x + 0.061, -0.015, z + 0.036],
-        [xt, h, zt],
-      )
-      facet(0x639744, [x, -0.015, z - 0.051], [x, -0.015, z + 0.055], [xt, h, zt])
+    const colors = [
+      [0x237748, 0x77ce44, 0xbbef69, 0xfffcdd, 0xff92b9, 0xcc8cfe],
+      [0xa6343a, 0xe87320, 0xfad64a, 0xffdb81, 0xe43842, 0xfff1ae],
+      [0x413875, 0x9a4cc3, 0xe899fa, 0xfba8fd, 0xb3fdff, 0xffe280],
+      [0x317f9a, 0x91cfde, 0xe8fffe, 0xfff4ff, 0xadb5ff, 0x92ddff],
+    ][season]
+    const [dark, base, tip] = colors
+    function blade(x, z, w, h, a) {
+      const u = Math.cos(a),
+        v = Math.sin(a),
+        wind = 0.17 + random() * 0.12
+      const low = [x - v * w, -0.11, z + u * w],
+        high = [x + v * w, -0.11, z - u * w]
+      const mid = [x + u * 0.089, h * 0.53, z + v * 0.089]
+      const l = [mid[0] - v * w * 0.7, mid[1], mid[2] + u * w * 0.7],
+        r = [mid[0] + v * w * 0.7, mid[1], mid[2] - u * w * 0.7]
+      low.tint = high.tint = dark
+      l.tint = r.tint = base
+      const end = [x + u * wind + 0.107, h, z + v * wind]
+      end.tint = tip
+      facet(base, low, high, r, l)
+      facet(tip, l, r, end)
     }
-    for (let i = 0; i < 5; i++) {
-      const x = random() * 0.85 - 0.425,
-        z = random() * 0.49 - 0.245,
-        y = 0.27 + random() * 0.176
-      facet(0x378044, [x - 0.022, 0, z], [x + 0.022, 0, z], [x, y, z])
+    for (let j = 0; j < 4; j++) {
+      const x = random() * 0.821 - 0.41,
+        z = random() * 0.6 - 0.3
+      for (let i = 0; i < 6; i++) blade(x, z, 0.038 + random() * 0.034, 0.134 + random() * 0.264, i * 1.04)
+    }
+    for (let i = 0; i < 3 + variant; i++) {
+      const x = random() * 0.82 - 0.41,
+        y = 0.309 + random() * 0.224,
+        z = random() * 0.57 - 0.281
+      const r = 0.069 + random() * 0.05
+      facet(dark, [x - 0.036, -0.076, z], [x + 0.035, -0.076, z], [x + 0.07, y, z])
       for (let j = 0; j < 5; j++) {
         const a = (tau * j) / 5,
-          u = Math.sin(a),
-          v = Math.cos(a)
+          u = Math.cos(a) * r,
+          v = Math.sin(a) * r
         facet(
-          i < 3 ? 0xd192ff : 0xfff4c4,
-          [x, y, z],
-          [x + 0.096 * u - 0.049 * v, y + 0.044, z + 0.096 * v + 0.049 * u],
-          [x + 0.096 * u + 0.049 * v, y + 0.044, z + 0.096 * v - 0.049 * u],
+          colors[3 + ((i + variant) % 3)],
+          [x + 0.07, y, z],
+          [x + 0.07 + u - v * 0.52, y + v * 0.52 + 0.078, z + v + u * 0.52],
+          [x + 0.07 + u + v * 0.52, y + v * 0.52 + 0.076, z + v - u * 0.52],
         )
       }
       facet(
-        0xffba27,
-        [x - 0.039, y + 0.019, z - 0.019],
-        [x + 0.039, y + 0.019, z - 0.019],
-        [x, y + 0.019, z + 0.045],
+        0xffca54,
+        [x + 0.016, y + 0.056, z - 0.033],
+        [x + 0.124, y + 0.043, z - 0.033],
+        [x + 0.07, y + 0.015, z + 0.067],
       )
     }
   }
   function rocks() {
-    const grey = [0x40515a, 0x6b8082, 0x899a93, 0xa9b4a3]
+    const grey = [0x394056, 0x647589, 0x899ea5, 0xaab8a7]
     cluster(-0.18, 0.11, -0.05, 0.448, 0.33, 0.329, grey)
     cluster(0.211, 0.084, 0.18, 0.323, 0.201, 0.28, grey, 5)
     cluster(0.394, 0.023, -0.216, 0.238, 0.122, 0.16, grey, 5)
@@ -431,6 +492,7 @@ function build(kind) {
   g.setAttribute('position', new T.Float32BufferAttribute(vertices, 3))
   g.setAttribute('color', new T.Float32BufferAttribute(colours, 3))
   g.computeVertexNormals()
+  for (const [offset, normal] of leafNormals) g.attributes.normal.array.set(normal, offset)
   g.computeBoundingSphere()
   return g
 }
@@ -438,8 +500,12 @@ function build(kind) {
 export function garden(world) {
   const group = new T.Group()
   for (const { kind, x, y, z, scale = 1, turn = 0 } of world.decor) {
-    if (!shared.has(kind)) shared.set(kind, build(kind))
-    const prop = new T.Mesh(shared.get(kind), surface)
+    const biome = Math.floor(((world.d || 1) - 1) / 3) % 4
+    const fixed = kind === 'lantern' || kind === 'flag' || kind === 'rocks'
+    const variant = fixed ? 0 : Math.abs(Math.floor(x * 13 + z * 7)) % 3
+    const key = fixed ? kind : kind + biome + '-' + variant
+    if (!shared.has(key)) shared.set(key, build(kind, biome, variant))
+    const prop = new T.Mesh(shared.get(key), surface)
     prop.name = kind
     prop.position.set(x, y, z)
     prop.rotation.y = turn

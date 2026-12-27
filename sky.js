@@ -1,69 +1,71 @@
 // 影掘り • a painted panorama for each season. The last wash meets the
 // island's distance fog, including when the player looks down over an edge.
 const seasons = [
+  // Zenith, middle sky, sunrise, fog, disc, cloud light and shadow,
+  // mountain, sunlit slopes, snow, glacial blue, distance, woods and ink.
   [
-    '#168dcb',
-    '#62d8ef',
-    '#ffe6b2',
-    '#ffedcf',
-    '#fffedc',
-    '#fffbed',
-    '#9ad7e8',
-    '#4782a5',
-    '#75c2d5',
-    '#fffbe0',
-    '#b1e4f0',
-    '#759cbc',
-    '#305e88',
-    '#213f67',
+    '#4955a3',
+    '#f59b9a',
+    '#ffde9f',
+    '#ffdccb',
+    '#fff9c6',
+    '#ffede0',
+    '#ae72a9',
+    '#755897',
+    '#d889a1',
+    '#fff5cc',
+    '#ffbdd0',
+    '#b37fa8',
+    '#553e7b',
+    '#322a61',
   ],
   [
-    '#635792',
-    '#fa8560',
-    '#ffd168',
-    '#ffdb97',
-    '#fff9b0',
-    '#ffe09b',
-    '#d66a60',
-    '#88495c',
-    '#f8926b',
-    '#fff1c4',
-    '#ec9287',
-    '#b6646b',
-    '#73395d',
-    '#542443',
+    '#473871',
+    '#e05752',
+    '#ffbd58',
+    '#ffbf84',
+    '#fffcad',
+    '#ffe486',
+    '#a62c54',
+    '#753868',
+    '#c4505a',
+    '#ffe2a3',
+    '#ff9081',
+    '#c6566b',
+    '#58254c',
+    '#401a39',
   ],
   [
-    '#332b7c',
-    '#a371d5',
-    '#ff9f9e',
-    '#ffc5b7',
-    '#ffecad',
-    '#ffd2bc',
-    '#9568b6',
-    '#664282',
-    '#b773b4',
-    '#ffe3d3',
-    '#d29edc',
-    '#986aa9',
-    '#492e77',
-    '#281a56',
+    '#0c113d',
+    '#2a3389',
+    '#8f80c9',
+    '#a895d6',
+    '#ecfbff',
+    '#a8bbff',
+    '#3f3f9e',
+    '#403271',
+    '#7167ac',
+    '#e1f6ff',
+    '#94a5f9',
+    '#66539c',
+    '#302553',
+    '#151537',
   ],
   [
-    '#4682c8',
-    '#99def1',
-    '#fbf6d5',
-    '#e4faff',
-    '#fffef2',
-    '#ffffff',
-    '#b0dbf1',
-    '#5988b4',
-    '#98cee8',
+    '#2857ad',
+    '#68cbea',
+    '#f5dfeb',
+    '#e1f4ff',
     '#fffef0',
-    '#c1e4f9',
-    '#85aad0',
-    '#436b9d',
-    '#2e4c7e',
+    '#fffdff',
+    '#92b9e0',
+    '#4e7eb4',
+    '#8ebce1',
+    '#fffaf8',
+    '#d7ebff',
+    '#86afe5',
+    '#376193',
+    '#173b6c',
   ],
 ]
 export function horizon(biome) {
@@ -107,24 +109,68 @@ export function sky(biome) {
     paint(path, color, alpha)
   }
 
-  fill(0, 576, gradient(0, 384, [0, zenith], [0.38, blue], [0.79, dawn], [1, mist]))
-  // Low sun, broad halo and two rings echoing a circular shrine crest.
-  const sx = 299,
-    sy = [111, 143, 152, 108][biome],
-    radius = biome === 0 ? 38 : 42
-  const halo = g.createRadialGradient(sx, sy, 10, sx, sy, 279)
-  halo.addColorStop(0, sun)
-  halo.addColorStop(0.17, sun + 'b0')
-  halo.addColorStop(0.5, dawn + '60')
+  const night = biome === 2
+  fill(0, 576, gradient(0, 368, [0, zenith], [0.414, blue], [0.77, dawn], [1, mist]))
+  if (night) {
+    for (let i = 0; i < 490; i++) {
+      const x = rnd() * 1024,
+        y = rnd() * 252,
+        r = 0.15 + rnd() ** 4 * 1.36
+      oval(x, y, r, r, sun, (0.35 + rnd() * 0.58) * (1 - y / 305))
+      if (r > 1.34) {
+        oval(x, y, r * 0.24, r * 3.1, sun, 0.7)
+        oval(x, y, r * 3.1, r * 0.24, sun, 0.7)
+      }
+    }
+    for (let i = 0; i < 9; i++) {
+      const x = rnd() * 940,
+        y = 50 + rnd() * 130
+      paint('M' + x + ' ' + y + ' l104 -42 q-20 12 -104 42', ice, 0.36)
+    }
+  }
+
+  // Broad shafts of light and a pale halo, both behind the far mountaintops.
+  const sx = 419,
+    sy = [151, 167, 141, 146][biome],
+    radius = night ? 58 : 68
+  const halo = g.createRadialGradient(sx, sy, radius * 0.8, sx, sy, 375)
+  halo.addColorStop(0, sun + 'cc')
+  halo.addColorStop(0.12, sun + '64')
+  halo.addColorStop(0.56, dawn + '33')
   halo.addColorStop(1, dawn + '00')
-  fill(0, 398, halo)
+  fill(0, 396, halo)
+  if (!night) {
+    const rayLight = g.createRadialGradient(sx, sy, radius, sx, sy, 368)
+    rayLight.addColorStop(0, sun + '62')
+    rayLight.addColorStop(1, sun + '00')
+    for (let i = 0; i < 23; i++) {
+      const a = i * 0.13 - 3.08,
+        b = a + 0.014 + rnd() * 0.097
+      const wedge = new Path2D()
+      wedge.moveTo(sx, sy)
+      wedge.lineTo(sx + 380 * Math.cos(a), sy + 380 * Math.sin(a))
+      wedge.lineTo(sx + 380 * Math.cos(b), sy + 380 * Math.sin(b))
+      paint(wedge, rayLight, 0.54)
+    }
+  }
   for (const [r, a] of [
-    [2, 0.055],
-    [1.48, 0.09],
-    [1.13, 0.15],
-    [1, 1],
+    [1.83, 0.05],
+    [1.37, 0.09],
+    [1.11, 0.176],
+    [1, 0.997],
   ])
     oval(sx, sy, radius * r, radius * r, sun, a)
+  if (night) {
+    for (const [x, y, r] of [
+      [-27, 11, 14],
+      [-6, 29, 8],
+      [-29, -21, 4],
+      [6, -24, 12],
+      [28, -11, 8],
+      [20, 20, 15],
+    ])
+      oval(sx + x, sy + y, r, r, ice, 0.22)
+  }
 
   // High cirrus brushed across the dome. Each wisp ends with broken strokes.
   function wisp(x, y, w, h) {
@@ -144,7 +190,7 @@ export function sky(biome) {
     g.restore()
   }
   wisp(-100, 91, 347, 63)
-  wisp(364, 113, 273, 45)
+  wisp(494, 100, 273, 45)
   wisp(507, 73, 410, 70)
   wisp(740, 126, 361, 59)
   wisp(81, 163, 153, 17)
@@ -170,10 +216,13 @@ export function sky(biome) {
     paint('M45 3 Q151 1 285 5 Q222 11 45 3Z M161 11 Q185 8 245 11 Q188 14 161 11', cream, 0.72 * alpha)
     g.restore()
   }
-  bank(0, 166, 1.06, 1.28, false, 0.96)
+  bank(0, 156, 1.01, 1.57, false, 0.92)
   bank(1024, 141, 0.94, 1.22, true, 0.91)
   bank(1024, 213, 1.62, 0.85, true, 0.77)
-  bank(0, 217, 1.76, 0.63, false, 0.74)
+  bank(0, 207, 1.79, 0.93, false, 0.78)
+  oval(359, 171, 89, 1.7, cream, 0.61)
+  oval(312, 175, 93, 1.5, cream, 0.52)
+  oval(497, 184, 65, 1.2, cream, 0.82)
   for (let i = 0; i < 32; i++) {
     const x = rnd() * 1024,
       y = 130 + rnd() * 129,
@@ -211,6 +260,7 @@ export function sky(biome) {
     'M234 306 Q313 293 398 254 L428 245 L443 236 Q495 217 534 189 L552 179 L575 161 L589 145 L596 145 L601 143 L607 145 L620 144 L626 149 L630 150 L646 167 Q674 191 720 213 L727 219 L748 225 Q835 261 964 294 L968 431 L234 431Z',
   )
   g.save()
+  g.translate(-36, -11)
   g.clip(peak)
   fill(126, 431, gradient(145, 322, [0, rock], [0.42, rock], [1, dawn]))
   paint('M245 315 L607 128 L590 167 L578 192 L556 204 L548 218 L486 251 L458 260 L427 281Z', lilac, 0.9)
@@ -258,16 +308,103 @@ export function sky(biome) {
       y = 217 + rnd() * 65
     oval(x, y, 46 + rnd() * 118, 0.46 + rnd() * 2.4, cream, 0.15 + rnd() * 0.42)
   }
-  range(306, 52, 2.7, rock, 0.64)
-  range(344, 79, 0.1, navy, 0.79, true)
-  fill(238, 432, gradient(238, 427, [0, mist + '00'], [0.37, mist + '47'], [0.66, mist + 'd6'], [1, mist]))
-  fill(427, 576, mist)
+  // Distant temple in silhouette. The five tiers taper into a gilded spire.
+  function pagoda(x, y, k) {
+    g.save()
+    g.translate(x, y)
+    g.scale(k, k)
+    for (let i = 0; i < 5; i++) {
+      const t = -0.4 - i * 18,
+        w = 1 - i * 0.087
+      g.save()
+      g.translate(0, t)
+      g.scale(w, 1)
+      paint('M-22 0V-20H22V0Z', ink)
+      for (let j = -2; j <= 2; j++) {
+        const l = j * 7 - 2
+        paint('M' + l + ' -9h4v6h-4Z', i % 2 ? cream : dawn, night ? 0.85 : 0.46)
+      }
+      paint(
+        'M-48 -21 Q-31 -13 -5 -28L0 -34L5 -28 Q31 -13 48 -21 L41 -15L27 -11 Q0 -8 -27 -11L-41 -15Z',
+        ink,
+      )
+      stroke('M-48 -21 Q-31 -13 -5 -28L0 -34L5 -28 Q31 -13 48 -21', dawn, 0.86, 0.84)
+      paint('M-27 -10H27V-9H-27Z', rock)
+      g.restore()
+    }
+    paint('M-3 -100L0 -141L3 -100Z', ink)
+    for (let j = 0; j < 7; j++) oval(0, -106 - j * 3.1, 5 - j * 0.41, 0.79, ink, 1)
+    oval(0, -134, 1.91, 2.6, dawn, 1)
+    g.restore()
+  }
+  function cedar(x, y, s, c) {
+    g.save()
+    g.translate(x, y)
+    g.scale(s, s)
+    paint(
+      'M0 -35L6 -23L4 -24L10 -17L6 -18L13 -12L8 -14L16 -7L1 -9L1 0H-1L-1 -9L-14 -8L-8 -14L-13 -12L-5 -20L-10 -17L-2 -25L-5 -23Z',
+      c,
+    )
+    g.restore()
+  }
+  function bluff(x, y, k, sign, temple = false) {
+    g.save()
+    g.translate(x, y)
+    g.scale(sign * k, k)
+    const wall =
+      'M-164 173L-122 100L-107 94L-97 58L-90 55L-86 12L-71 11L-54 0L-29 -1L-21 -6L34 -8L44 -1L76 -3L94 11L126 10L146 23L165 23L300 98L300 185Z'
+    paint(wall, gradient(-4, 164, [0, ink], [0.34, navy], [1, rock]), 0.94)
+    paint(
+      'M-87 14L-57 0L-68 40L-65 67L-81 129L-133 122L-98 58L-90 55Z M-31 0L-18 -6L-29 109L-37 71Z M20 -6L36 -7L35 35L29 46L30 63L19 105Z',
+      ridge,
+      0.43,
+    )
+    for (let i = 0; i < 31; i++) {
+      const a = rnd() * 244 - 78
+      cedar(a, Math.max(1, Math.abs(a) * 0.28 - 11), 0.15 + rnd() * 0.61, ink)
+    }
+    if (temple) {
+      pagoda(7, -2, 0.963)
+      pagoda(99, 12, 0.418)
+      cedar(-33, 0, 0.96, ink)
+      cedar(59, 3, 1.64, ink)
+    }
+    // White water spilling over the cliff, breaking into spray and low cloud.
+    paint('M-60 2L-43 1L-45 34L-43 61L-48 105L-45 159H-73L-65 76L-66 44Z', ice, 0.81)
+    for (let i = 0; i < 23; i++) {
+      const a = rnd() * 19 - 61
+      const stream = new Path2D()
+      stream.moveTo(a, 1)
+      stream.bezierCurveTo(a - 6, 27, a + 2, 52, a - 4 - rnd() * 8, 116 + rnd() * 29)
+      stream.lineTo(a - 3, 51)
+      stream.lineTo(a + 1 + rnd() * 2, 1)
+      paint(stream, cream, 0.63)
+      oval(a - 5, 64 + rnd() * 66, 0.8, 0.5 + rnd() * 4, sun, 0.64)
+    }
+    for (let i = 0; i < 44; i++)
+      oval(rnd() * 87 - 99, 133 + rnd() * 16, rnd() * 29, 3 + rnd() * 15, cream, 0.21)
+    g.restore()
+  }
+  range(300, 47, 2.7, rock, 0.58)
+  bluff(730, 239, 0.96, 1, true)
+  bluff(103, 226, 1.31, -1, false)
+  range(349, 60, 0.1, navy, 0.82, true)
+  fill(219, 433, gradient(219, 429, [0, mist + '00'], [0.37, mist + '44'], [0.68, mist + 'cc'], [1, mist]))
+  fill(428, 576, mist)
+  for (let i = 0; i < 29; i++) {
+    const x = rnd() * 1024,
+      y = 270 + rnd() * 129,
+      r = 25 + rnd() * 152
+    oval(x, y, r, rnd() * 3 + 0.6, cream, 0.24 + rnd() * 0.28)
+  }
+  bank(0, 389, 2.04, 0.62, false, 0.58)
+  bank(1024, 409, 1.69, 0.81, true, 0.67)
   // Distant swifts drawn in two fine, tapered brushstrokes.
   g.lineCap = 'round'
   for (const [x, y, s, r] of [
-    [397, 127, 0.88, -0.21],
-    [451, 136, 0.55, 0.07],
-    [428, 117, 0.46, 0.12],
+    [374, 152, 0.83, -0.21],
+    [411, 143, 0.55, 0.07],
+    [388, 129, 0.46, 0.12],
     [813, 177, 0.67, -0.1],
     [831, 172, 0.42, 0.13],
   ]) {

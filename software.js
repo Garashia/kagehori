@@ -93,6 +93,7 @@ export class SoftwareView {
     const fog = scene.fog
     const key = [
       scene.id,
+      this.cutDepth,
       ...this.pv.elements.map((n) => Math.round(n * 1e6)),
       scene.userData.skyCanvas ? scene.userData.skyVersion : scene.background?.getHex?.(),
       fog?.color.getHex(),
@@ -137,6 +138,7 @@ export class SoftwareView {
     this.focal = camera.projectionMatrix.elements[5] * this.height * 0.5
     this.focalX = camera.projectionMatrix.elements[0] * this.width * 0.5
     this.fog = scene.fog
+    this.cutDepth = scene.userData.cutDepth || 0
     this.alpha.length = this.lights.length = this.halos.length = this.land.length = this.dynamic.length = 0
     scene.traverseVisible((n) => {
       if (n.isPointLight) this.lights.push(n)
@@ -178,6 +180,7 @@ export class SoftwareView {
   }
 
   renderMesh(n) {
+    this.clipped = n.name === 'Strata' ? this.cutDepth : 0
     if (n.isInstancedMesh) {
       for (let i = 0; i < n.count; i++) {
         n.getMatrixAt(i, this.instance)
@@ -217,7 +220,8 @@ export class SoftwareView {
       codes = this.codes,
       near = this.near,
       far = this.far
-    for (let i = 0; i < v.length; i += 3) {
+    const limit = g.userData.usedFloats ?? v.length
+    for (let i = 0; i < limit; i += 3) {
       const x = v[i],
         y = v[i + 1],
         z = v[i + 2]
@@ -243,6 +247,14 @@ export class SoftwareView {
         b = (idx ? idx[j + 1] : j + 1) * 3,
         c = (idx ? idx[j + 2] : j + 2) * 3
       if (codes[a] & codes[b] & codes[c]) continue
+      if (this.clipped) {
+        const z = (proj[a + 2] + proj[b + 2] + proj[c + 2]) / 3
+        if (z < this.clipped) {
+          const u = ((proj[a] + proj[b] + proj[c]) / 3 - w * 0.5) / this.focal
+          const v = ((proj[a + 1] + proj[b + 1] + proj[c + 1]) / 3 - h * 0.5) / this.focal - 0.1
+          if (z < 0.48 || u * u + v * v < 0.18 + (this.clipped - z) * 0.137) continue
+        }
+      }
       if ((codes[a] | codes[b] | codes[c]) & 1) this.clipNear(a, b, c)
       else this.raster(a, b, c, proj, a, b, c)
     }

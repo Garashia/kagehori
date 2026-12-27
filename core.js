@@ -1,9 +1,9 @@
-import { generate, attach, BOTTOM } from './world.js?v=3'
-import { moveBody, ray, clear } from './motion.js?v=3'
+import { generate, attach, BOTTOM, resetBody } from './world.js?v=4'
+import { moveBody, ray, clear } from './motion.js?v=4'
 export const TAU = Math.PI * 2
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
-export const zones = ['翡翠の空島', '紅葉の空島', '紫電の空島', '氷晶の空島']
+export const zones = ['霞桜の峰', '朱葉の谷', '月影の城跡', '氷晶の庭']
 export const zone = (d) => Math.floor((d - 1) / 3) % zones.length
 export const slots = ['刀', '忍装束', '護符']
 export const grades = ['並', '上質', '希少', '伝説'],
@@ -18,6 +18,9 @@ export const traits = [
   ['星屑', '3段目の斬撃で手裏剣を放つ'],
   ['金剛', '被ダメージ −12%'],
   ['陽炎', '忍術の消費を10軽減'],
+  ['大蛇', '土遁で掘る穴の半径 +26cm'],
+  ['金穿', '硬岩を一撃で貫く'],
+  ['双牙', '土遁が右側の岩もえぐる'],
 ]
 export const arts = [
   ['剣の道', '斬撃・影走り +20%（6段目から逓減）', 'slash'],
@@ -95,6 +98,7 @@ export function create(seed) {
     xp: 0,
     kills: 0,
     dug: 0,
+    shards: 0,
     arts: arts.map(() => 0),
     equip: [{ slot: 0, grade: 0, mods: [], depth: 1, plus: 0, power: 5, name: '旅立ちの刀' }, null, null],
     bag: [],
@@ -193,153 +197,236 @@ export class Run {
     this.emit('hurt', p, n)
   }
 
-  // Aim from the ninja's chest. Horizontal bores leave a walkable floor.
-  aim(mode = 'dig', tilt) {
-    const { p, yaw, pitch } = this.w
-    // The centre can hang over a cliff while a corner of the foot still rests on it.
-    if (mode === 'down' && p.grounded) {
-      const y = Math.floor(p.y - 0.01)
-      for (const x of [Math.floor(p.x), Math.floor(p.x - 0.3299999), Math.floor(p.x + 0.3299999)])
-        for (const z of [Math.floor(p.z), Math.floor(p.z - 0.3299999), Math.floor(p.z + 0.3299999)])
-          if (this.land.get(x, y, z)) return { x, y, z, vertical: true }
-    }
-    const ang = mode === 'dash' ? p.dir : Math.PI - yaw
-    let angle =
+  direction(mode = 'dig', tilt) {
+    const { yaw, pitch, p } = this.w
+    const a = mode === 'dash' ? p.dir : Math.PI - yaw
+    let b =
       mode === 'down' ? Math.PI / 2 : mode === 'up' ? -Math.PI / 2 : mode === 'dash' ? 0 : (tilt ?? pitch)
-    if (Math.abs(angle) < 0.205) angle = 0
-    // A shallow look into a wall at the standard camera angle should cut a level gallery.
-    if (
-      mode === 'dig' &&
-      angle > 0 &&
-      angle <= 0.29 &&
-      ray(this.land, p.x, p.y + 0.86, p.z, Math.sin(ang), 0, Math.cos(ang), 3.4)
-    )
-      angle = 0
-    const range = mode === 'dash' ? 1.45 : angle < -0.7 ? 7.65 : 4.45
-    const x = Math.sin(ang) * Math.cos(angle),
-      z = Math.cos(ang) * Math.cos(angle)
-    let q = ray(this.land, p.x, p.y + 0.86, p.z, x, -Math.sin(angle), z, range)
-    if (!q && mode === 'dig' && angle >= 0 && angle < 0.6 && p.grounded) {
-      q = ray(this.land, p.x, p.y + 0.86, p.z, x, -0.56, z, 3)
+    if (Math.abs(b) < 0.2) b = 0
+    // At the resting camera angle, begin a gently descending tunnel on flat ground.
+    if (mode === 'dig' && b >= 0.2 && b <= 0.35) {
+      b = ray(this.land, p.x, p.y + 0.78, p.z, Math.sin(a), 0, Math.cos(a), 2.3) ? 0 : 0.46
     }
-    if (!q) return null
-    return { ...q, flat: angle === 0 && q.y >= Math.floor(p.y), vertical: Math.abs(angle) > 1.22 }
+    return { x: Math.sin(a) * Math.cos(b), y: -Math.sin(b), z: Math.cos(a) * Math.cos(b), pitch: b }
   }
-  carve(q, r = 1.58, ability = true) {
-    if (!q) return 0
-    const { p, enemies } = this.w,
-      land = this.land
-    const queue = [{ ...q, r }],
-      seen = new Set()
-    let count = 0,
-      gold = 0,
-      blue = 0,
-      blast = 0
-    for (let c = 0; c < queue.length; c++) {
-      const { x, y, z, r, flat } = queue[c],
-        n = Math.floor(r)
-      for (let i = -n; i <= n; i++)
-        for (let j = -n; j <= n; j++)
-          for (let k = -n; k <= n; k++) {
-            if (i * i + j * j + k * k > r * r || (flat && y + j < Math.floor(p.y))) continue
-            const block = land.cut(x + i, y + j, z + k)
-            if (!block) continue
-            count++
-            if (block === 2) gold++
-            if (block === 3) blue++
-            if (block === 4 && queue.length < 12) {
-              queue.push({ x: x + i, y: y + j, z: z + k, r: 2.45 })
-              blast++
-            }
-            if (count < 4 || (count % 13 === 0 && count <= 100))
-              this.emit('dig', { x: x + i + 0.5, y: y + j + 0.5, z: z + k + 0.5 }, block)
-          }
-    }
-    if (!count) return 0
-    if (
-      q.y <= p.y &&
-      Math.hypot(q.x + 0.5 - p.x, q.z + 0.5 - p.z) < 2.4 &&
-      land.surface(p.x, p.z, p.y - 0.05) < BOTTOM
+  aim(mode = 'dig', tilt) {
+    const { p } = this.w,
+      v = this.direction(mode, tilt)
+    return ray(
+      this.land,
+      p.x,
+      p.y + 0.8,
+      p.z,
+      v.x,
+      v.y,
+      v.z,
+      mode === 'down' ? 3.2 : mode === 'up' ? 7.6 : 6.25,
     )
-      p.mineExit = true
-    p.dug += count
-    if (ability) this.energy(5 + Math.min(5, count) + p.arts[1] * 6 + Math.min(30, blue * 7))
-    if (gold) {
-      p.gold += 2 * gold
-      this.emit('coin', p, 2 * gold)
-    }
-    if (blue) this.heal(Math.min(8, 2 * blue))
-    if (blast || this.s.mod[3]) {
-      const sources = blast ? queue.slice(1) : [q]
-      for (const a of sources) {
-        const centre = { x: a.x + 0.5, y: a.y + 0.5, z: a.z + 0.5 }
-        this.emit('blast', centre, 3.6)
-        for (const e of enemies)
-          if (!seen.has(e) && dist(e, centre) < 4.8) {
-            this.hurt(e, this.s.atk * ((blast ? 3 : 0) + this.s.mod[3] * 0.7))
-            seen.add(e)
-          }
+  }
+  // Erode the stroke, then propagate explosive veins. No grid snapping.
+  breakRock(a, b, r, strength = 1, floor = -35, special = false) {
+    const { w, land, s } = this,
+      { p, enemies } = w
+    const wave = [[a, b, r]],
+      victims = new Set()
+    let volume = 0,
+      crack = 0,
+      stone = 0,
+      ore = 0,
+      blue = 0
+    for (let j = 0; j < wave.length; j++) {
+      const [u, v, size] = wave[j]
+      const mark = land.cut(u, v, size, j ? 3 : strength, j ? -35 : floor)
+      if (!mark) continue
+      const { counts, blast, kind } = mark
+      crack += mark.crack
+      if (mark.volume > 0.04) {
+        volume += mark.volume
+        stone += counts[5] + counts[9] + counts[1] + counts[6] + counts[8]
+        ore += counts[2]
+        blue += counts[3]
+        const center = { x: (u.x + v.x) * 0.5, y: (u.y + v.y) * 0.5, z: (u.z + v.z) * 0.5 }
+        this.emit('dig', center, kind, {
+          size,
+          volume: mark.volume,
+          dir: { x: v.x - u.x, y: v.y - u.y, z: v.z - u.z },
+        })
+        if (blast && wave.length < 6 && !wave.some(([p], i) => i > 0 && dist(p, blast) < 1.7))
+          wave.push([blast, blast, 2.8])
+        if (j || s.mod[3]) {
+          this.emit('blast', center, j ? 4.1 : 2.2)
+          for (const e of enemies)
+            if (e.hp > 0 && !victims.has(e) && dist(e, center) < (j ? 4.6 : 3.4)) {
+              victims.add(e)
+              this.hurt(e, s.atk * (j ? 2.75 : s.mod[3] * 0.7))
+            }
+        }
       }
     }
-    return count
+    if (crack > 0) {
+      this.emit('crack', b)
+      if (volume < 0.4) this.emit('text', b, '硬岩', '#ffe695')
+    }
+    if (!volume) return crack > 0
+    p.dug = Math.round((p.dug + volume) * 100) / 100
+    if (!special) this.energy(5 + Math.min(8, Math.ceil(volume)) + p.arts[1] * 6)
+    if (stone > 7 && !special) p.shards = Math.min(3, p.shards + 1)
+    if (blue) {
+      this.heal(Math.min(14, Math.ceil(blue / 4)))
+      this.energy(12)
+    }
+    if (ore) {
+      const n = Math.ceil(ore / 3)
+      p.gold += n
+      this.emit('coin', p, n)
+    }
+    if (wave.length > 1) this.emit('text', a, '火脈連鎖 ×' + (wave.length - 1), '#ffac59')
+    if (w.d % 3 !== 0 && p.y < -14 && volume > 1 && Math.random() < 0.04) this.loot(1)
+    return true
   }
   drill(mode, tilt, target) {
-    const p = this.w.p
-    const q = target || this.aim(mode, tilt)
-    if (!q) return false
-    if (dist(p, q) > 8.5) return false
-    const count = this.carve(q, target ? 1.15 : mode === 'down' ? 1.8 : 1.7)
-    if (count) {
-      p.swing = 0.23
-      p.dig = mode === 'down' ? 0.23 : 0.19
-      if (mode !== 'down' && mode !== 'up')
-        p.ang = target ? Math.atan2(q.x + 0.5 - p.x, q.z + 0.5 - p.z) : Math.PI - this.w.yaw
+    const p = this.w.p,
+      d = this.direction(mode, tilt)
+    let a = { x: p.x, y: p.y + 0.84, z: p.z },
+      b,
+      base = -35
+    let r = mode === 'down' ? 1.34 : 1.38
+    let force = 1
+    const advance = (t) => ({ x: a.x + d.x * t, y: a.y + d.y * t, z: a.z + d.z * t })
+    if (target) {
+      if (dist(p, target) > 8.7) return false
+      a = b = { x: target.x, y: target.y, z: target.z }
+      p.ang = Math.atan2(b.x - p.x, b.z - p.z)
+      d.pitch = Math.atan2(p.y + 0.84 - b.y, Math.hypot(b.x - p.x, b.z - p.z))
+      r = 1.01
+    } else if (mode === 'down') {
+      a.y = p.y + 0.04
+      b = advance(1.12)
+      if (p.vy < -9) return false
+    } else if (mode === 'up' || d.pitch < -1.21) {
+      const hit = this.aim(mode, tilt)
+      if (!hit && p.boreTime <= 0) return false
+      b = advance(clamp((hit?.dist ?? 1.8) + 0.56, 2.15, 7.9))
+    } else {
+      const hit = this.aim(mode, tilt)
+      p.ang = Math.PI - this.w.yaw
+      if (d.pitch === 0) base = p.y - 0.09
+      b = advance(clamp((hit?.dist ?? 1.85) + 0.33, 1.68, 3.85))
+      if (!d.pitch && mode === 'dig' && !hit && p.grounded) {
+        b.y -= 0.18
+        base = p.y - 0.29
+      }
     }
-    return count > 0
+    if (this.s.mod[9] && !target) r += this.s.mod[9] * 0.26
+    if (this.s.mod[10]) force = 3
+    const changed = this.breakRock(a, b, r, force, base)
+    if (changed) {
+      p.swing = 0.21
+      p.borePitch = d.pitch
+      p.dig = mode === 'down' ? 0.205 : 0.164
+      p.boring = 0.23
+      if (!target) p.boreTime = 0.27
+      if (mode === 'down' && p.y < -13) p.mineExit = true
+      if (this.s.mod[11] && mode === 'dig') {
+        const c = { x: b.x + Math.cos(this.w.yaw) * 1.3, y: b.y, z: b.z + Math.sin(this.w.yaw) * 1.3 }
+        this.breakRock(b, c, 1.04, force, base, true)
+      }
+    } else p.dig = 0.07
+    return changed
   }
   surface() {
     const { p } = this.w
-    // Find safe remaining ground even when the original spawn was excavated.
     let best = null
-    for (let k = 0; k < 28 && !best; k++)
-      for (let i = -k; i <= k; i++)
-        for (let j = -k; j <= k; j++) {
-          const y = this.land.surface(i, 12 + j)
-          if (y < 3 || best) continue
-          best = { x: i + 0.5, y, z: 12 + j + 0.5 }
+    for (let ring = 0; ring < 27 && !best; ring++)
+      for (let i = 0; i < 1 + ring * 9; i++) {
+        const a = (i * TAU) / (1 + ring * 9)
+        const x = ring * Math.cos(a),
+          z = 14 + ring * Math.sin(a)
+        const y = this.land.surface(x, z)
+        if (y < 3.7 || this.land.surface(x + 0.5, z) < y - 0.75 || this.land.surface(x - 0.5, z) < y - 0.75)
+          continue
+        best = { x, y, z }
+        break
+      }
+    for (let x = -22; x <= 22 && !best; x++)
+      for (let z = -22; z <= 22; z++) {
+        const y = this.land.surface(x, z)
+        if (y > BOTTOM) {
+          best = { x, y, z }
+          break
         }
-    if (!best) {
-      for (let z = -28; z < 28 && !best; z++)
-        for (let x = -28; x < 28 && !best; x++) {
-          const y = this.land.surface(x, z)
-          if (y > BOTTOM) best = { x: x + 0.5, y, z: z + 0.5 }
-        }
-    }
+      }
     if (!best) {
       this.w.through = true
       return
     }
-    Object.assign(p, best, {
-      vx: 0,
-      vy: 0,
-      vz: 0,
-      inv: 1.75,
-      dash: 0,
-      ang: Math.PI,
-      grounded: true,
-      stepLift: 0,
-      wallKick: 0,
-      mineExit: false,
-      climbing: false,
-      doubleReady: true,
-      jumpBuffer: 0,
-      coyote: 0,
-    })
-    this.w.yaw = 0
-    this.w.pitch = 0.27
-    this.w.through = false
-    this.w.diving = false
+    resetBody(p, best)
+    Object.assign(this.w, { yaw: 0, pitch: 0.312, through: false, diving: false })
     this.emit('return', p)
+  }
+  throwStone() {
+    const { p, enemies } = this.w
+    const target = enemies
+      .filter((e) => e.hp > 0 && dist(e, p) < 12 && clear(this.land, p, e))
+      .sort((a, b) => dist(a, p) - dist(b, p))[0]
+    const a = target ? Math.atan2(target.x - p.x, target.z - p.z) : Math.PI - this.w.yaw
+    const b = target
+      ? Math.atan2(p.y - target.y, Math.hypot(target.x - p.x, target.z - p.z))
+      : this.w.pitch * 0.75
+    this.w.shots.push({
+      x: p.x,
+      y: p.y + 0.82,
+      z: p.z,
+      vx: Math.sin(a) * 18 * Math.cos(b),
+      vy: -18 * Math.sin(b),
+      vz: Math.cos(a) * 18 * Math.cos(b),
+      power: this.s.atk * 1.15,
+      friendly: true,
+      shard: true,
+      life: 0.86,
+    })
+    this.emit('shard', p)
+    p.shards--
+  }
+  launch(e, origin, force) {
+    if (e.kind === 'boss' || e.flight) return
+    const a = Math.atan2(e.x - origin.x, e.z - origin.z)
+    e.flight = { x: Math.sin(a) * force, z: Math.cos(a) * force, y: 4.8, t: 0.56 }
+    e.stun = 0.33
+    e.wind = 0
+    e.grounded = false
+  }
+  fly(e, dt) {
+    const f = e.flight
+    f.y -= 23 * dt
+    f.t -= dt
+    const speed = Math.hypot(f.x, f.y, f.z)
+    const q = ray(this.land, e.x, e.y + 0.68, e.z, f.x, f.y, f.z, speed * dt + 0.51)
+    const enemy = this.w.enemies.find(
+      (b) =>
+        b !== e && !b.flight && b.hp > 0 && (b.x - e.x) * f.x + (b.z - e.z) * f.z > 0 && dist(e, b) < 1.08,
+    )
+    if (q || enemy || f.t <= 0) {
+      delete e.flight
+      if (enemy) {
+        this.launch(enemy, e, 14)
+        this.hurt(enemy, this.s.atk * 1.6)
+        this.emit('blast', enemy, 2.25)
+      }
+      if (q) {
+        this.breakRock(q, q, 2.18, 3)
+        this.emit('smash', q, 2.25)
+        this.emit('text', q, '岩砕', '#ffe490')
+      }
+      if (q || enemy) this.hurt(e, this.s.atk * 0.88)
+      e.vy = 1
+      e.vx = 0
+      e.vz = 0
+    } else {
+      e.x += f.x * dt
+      e.y += f.y * dt
+      e.z += f.z * dt
+    }
   }
   slash() {
     const { p, enemies } = this.w,
@@ -355,6 +442,13 @@ export class Run {
       sx = Math.sin(p.ang),
       sz = Math.cos(p.ang)
     this.emit('slash', p, spin, range)
+    if (p.shards > 0) this.throwStone()
+    // The katana's finishing arc also shears through nearby banks.
+    if (spin) {
+      const a = { x: p.x + sx * 1.36 - sz * 1.5, y: p.y + 0.76, z: p.z + sz * 1.36 + sx * 1.5 }
+      const b = { x: p.x + sx * 1.36 + sz * 1.5, y: p.y + 0.76, z: p.z + sz * 1.36 - sx * 1.5 }
+      this.breakRock(a, b, 1.13, 2, p.y - 0.08, true)
+    }
     let hits = 0
     for (const e of enemies) {
       const d = dist(p, e)
@@ -367,10 +461,10 @@ export class Run {
         continue
       hits++
       this.hurt(e, atk * (spin ? 1.68 : 1), Math.random() < crit)
-      if (spin && e.kind !== 'boss') {
+      if ((spin || e.hp <= 0) && e.kind !== 'boss') {
         e.stun = 0.34
         e.wind = 0
-        e.vy = 4
+        this.launch(e, p, 19)
       }
       if (mod[0]) {
         const b = enemies.find((a) => a !== e && a.hp > 0 && dist(e, a) < 5.5)
@@ -431,6 +525,10 @@ export class Run {
   }
 
   foe(e, dt) {
+    if (e.flight) {
+      this.fly(e, dt)
+      return
+    }
     const { p, enemies } = this.w,
       d = dist(e, p),
       boss = e.kind === 'boss',
@@ -466,7 +564,11 @@ export class Run {
             this.emit('smash', e, e.radius)
             if (view && d < e.radius && Math.abs(p.y - e.y) < 1.5)
               this.damage((boss ? 24 : bat ? 8 : 12) * (e.elite ? 1.4 : 1))
-            if (boss) this.bossSmash(e)
+            if (boss) {
+              this.bossSmash(e)
+              const smash = { x: e.x + Math.sin(e.ang) * 2.8, y: e.y - 0.3, z: e.z + Math.cos(e.ang) * 2.8 }
+              this.breakRock(smash, smash, 1.85, 3, -35, true)
+            }
           }
         }
       } else {
@@ -493,7 +595,10 @@ export class Run {
     // his stance so he can pursue on stairs without chasing into a shaft.
     // Excavating the ground beneath him still lets gravity take over.
     if (boss && (dx || dz)) {
-      const ahead = 0.86 / Math.hypot(dx, dz)
+      if (e.z > -5.25 && dz > 0) dz = 0
+      if (e.z < -12 && dz < 0) dz = 0
+      if (Math.abs(e.x) > 4.7 && dx * e.x > 0) dx = 0
+      const ahead = 0.86 / Math.max(0.1, Math.hypot(dx, dz))
       if (this.land.surface(e.x + dx * ahead, e.z + dz * ahead, e.y + 1) < e.y - 2.5) {
         dx = dz = 0
         jump = false
@@ -510,11 +615,30 @@ export class Run {
       { p, enemies, drops, shots } = w,
       s = this.s
     w.time += dt
+    p.boreTime = Math.max(0, p.boreTime - dt)
+    p.boring = Math.max(0, p.boring - dt)
+    if (input.jump || !(input.down || input.dig || input.up)) p.boreTime = 0
     for (const key of ['cd', 'inv', 'hit', 'dash', 'cool', 'dig', 'swing'])
       p[key] = Math.max(0, p[key] - dt)
     if ((p.chain = (p.chain || 0) - dt) <= 0) p.combo = 0
     const moving = Math.hypot(input.x, input.z) > 0.05
     if (moving && !p.dash) p.ang = Math.atan2(input.x, input.z)
+    // A rising spiral catches the walls of a freshly drilled shaft. Once
+    // the head clears the surface it loses lift, so it can't fly over a level.
+    const ascending = input.up || (input.dig && (input.tilt ?? w.pitch) < -1.2)
+    if (
+      ascending &&
+      p.y < 9 &&
+      (p.y < 0 ||
+        this.land.get(p.x + 1.7, p.y + 0.9, p.z) ||
+        this.land.get(p.x - 1.7, p.y + 0.9, p.z) ||
+        this.land.get(p.x, p.y + 1.6, p.z + 1.7) ||
+        this.land.get(p.x, p.y + 1.6, p.z - 1.7))
+    ) {
+      p.boreTime = 0.13
+      p.boring = 0.15
+      p.borePitch = -Math.PI / 2
+    }
     if (input.dash && !p.cool) {
       p.dash = 0.19
       p.inv = 0.38
@@ -537,8 +661,9 @@ export class Run {
           }
         }
 
-      const center = { x: Math.floor(p.x), y: Math.floor(p.y + 0.9), z: Math.floor(p.z) }
-      this.carve(center, 2.7, false)
+      const center = { x: p.x, y: p.y + 0.9, z: p.z }
+      this.breakRock(center, center, 3.15, 3, -35, true)
+      for (const e of enemies) if (dist(p, e) < 6.8) this.launch(e, p, 18)
     }
     let dx = input.x * 6.1,
       dz = input.z * 6.1
@@ -546,7 +671,12 @@ export class Run {
       dx = Math.sin(p.dir) * 23
       dz = Math.cos(p.dir) * 23
       p.vy = 0
-      this.carve(this.aim('dash'), 1.55)
+      const a = { x: p.x, y: p.y + 0.85, z: p.z }
+      const b = { x: a.x + dx * 0.061, y: a.y, z: a.z + dz * 0.061 }
+      if (!p.dig) {
+        this.breakRock(a, b, 1.18, 3, p.y - 0.045)
+        p.dig = 0.062
+      }
       for (const e of enemies)
         if (!e.tag && dist(e, p) < 1.7) {
           e.tag = true
@@ -557,6 +687,15 @@ export class Run {
         const mode = input.down ? 'down' : input.up ? 'up' : 'dig'
         // Give the player time to see and explore each large cavern on landing.
         if (mode !== 'down' || p.vy >= -11) this.drill(mode, input.tilt, input.target)
+      }
+      if (p.boreTime > 0 && !input.down && !input.jump) {
+        const v = this.direction(input.up ? 'up' : 'dig', input.tilt)
+        const thrust = 6.9
+        if (!moving || v.y > 0.86) {
+          dx = v.x * thrust
+          dz = v.z * thrust
+        }
+        if (p.vy > -12 || v.y > 0.15) p.vy = thrust * v.y + 0.45
       }
       if (input.attack && !p.cd) {
         this.slash()
@@ -571,18 +710,27 @@ export class Run {
       this.emit('land', p, 2.9)
       for (const e of enemies) if (dist(p, e) < 3.2) this.hurt(e, s.atk * 1.35)
     }
-    p.walk = +moving
+    p.walk = +(moving || p.boreTime > 0)
     if (p.y < BOTTOM - 1) {
-      if (Math.hypot(p.x, p.z) < 23 || p.mineExit) {
+      if (Math.hypot(p.x, p.z) < 16 || p.mineExit) {
         w.through = true
         return 'descend'
       }
       this.surface()
     }
     if (w.through) return 'descend'
+    // If the shrine is undermined it settles together with the loot.
+    if (!this.land.get(w.gate.x, w.gate.y - 0.09, w.gate.z)) {
+      const h = this.land.surface(w.gate.x, w.gate.z, w.gate.y + 0.02)
+      if (h > BOTTOM) w.gate.y = Math.max(h, w.gate.y - dt * 14)
+      else if (w.open) {
+        const safe = this.land.surface(p.x, p.z)
+        if (safe > BOTTOM) Object.assign(w.gate, { x: p.x, z: p.z, y: safe })
+      }
+    }
     for (let i = drops.length - 1; i >= 0; i--) {
       const q = drops[i]
-      if (!this.land.get(q.x, q.y - 0.1, q.z) && q.kind !== 'jade') {
+      if (!this.land.get(q.x, q.y - 0.1, q.z)) {
         const ground = this.land.surface(q.x, q.z, q.y)
         if (ground > BOTTOM) q.y = Math.max(ground, q.y - dt * 10)
       }
@@ -612,6 +760,7 @@ export class Run {
       q.y += q.vy * dt
       q.z += q.vz * dt
       if (this.land.get(q.x, q.y, q.z) || q.life <= 0) {
+        if (q.shard && q.life > 0) this.breakRock(q, q, 1.02, 2, -35, true)
         shots.splice(j, 1)
         continue
       }
@@ -628,9 +777,9 @@ export class Run {
         shots.splice(j, 1)
       }
     }
-    w.enemies = enemies.filter((e) => e.hp > 0)
+    w.enemies = enemies.filter((e) => e.hp > 0 || e.flight)
     if (p.hp <= 0) return 'dead'
     if (p.choices.length) return 'choice'
-    if (w.open && dist(p, w.gate) < 1.55) return 'descend'
+    if (w.open && dist(p, w.gate) < 2.05) return 'descend'
   }
 }

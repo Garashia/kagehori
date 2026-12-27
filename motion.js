@@ -1,33 +1,119 @@
-// Bodies are axis-aligned, measured from the feet. Integer planes are voxel boundaries.
-// The small inset lets a body touch a face without colliding with its neighbours.
-const EPS = 1e-7
-const radius = (q) => (q.kind === 'boss' ? 0.59 : 0.33)
+// Positive density is rock, negative density is air. All coordinates are in metres.
+// Along a vertical line the trilinear field is piecewise linear. Visiting its knots
+// gives an exact surface even for a thin shelf, without a per-frame mesh raycast.
+const SPACING = 0.4
+const BOTTOM = -32
+const TOP = 19.2
+const WALKABLE = 0.56
 const height = (q) => (q.kind === 'boss' ? 2.24 : 1.52)
+const clamp = (x, a, b) => Math.max(a, Math.min(x, b))
 
-function blocked(t, x, y, z, r, h) {
-  const x1 = Math.floor(x + r - EPS),
-    y1 = Math.floor(y + h - EPS),
-    z1 = Math.floor(z + r - EPS)
-  const x0 = Math.floor(x - r + EPS),
-    y0 = Math.floor(y + EPS),
-    z0 = Math.floor(z - r + EPS)
-  for (let j = y0; j <= y1; j++)
-    for (let i = x0; i <= x1; i++) for (let k = z0; k <= z1; k++) if (t.get(i, j, k)) return true
-  return false
+export function floorAt(terrain, x, z, from = 18) {
+  if (Math.abs(x) > 25.6 || Math.abs(z) > 25.6 || from < BOTTOM) return -33
+  let hi = Math.min(from, TOP),
+    upper = terrain.sample(x, hi, z)
+  // If starting in the roof, discard that connected run of rock.
+  if (Math.abs(upper) < 1e-7) upper = 0
+  for (let j = Math.ceil(hi / SPACING) - 1; j >= -80; j--) {
+    const lo = j * SPACING,
+      lower = terrain.sample(x, lo, z)
+    if (upper <= 0 && lower > 0) return hi + ((hi - lo) * upper) / (lower - upper)
+    hi = lo
+    upper = lower
+  }
+  return -33
 }
 
-function approach(v, target, change) {
-  return v + Math.max(-change, Math.min(change, target - v))
+// Bounded steps near edited or noisy terrain avoid relying on a perfect SDF.
+// Refine a sign change only when the caller needs the point, not for visibility.
+function trace(t, x, y, z, dx, dy, dz, limit, precise) {
+  let a = 0,
+    fa = t.sample(x, y, z)
+  if (fa > 0) return 0
+  while (a < limit) {
+    const b = Math.min(limit, a + clamp(-fa * 0.56, 0.032, 0.29))
+    const fb = t.sample(x + b * dx, y + b * dy, z + b * dz)
+    if (fb > 0 || (fb === 0 && fa < 0)) {
+      if (!precise || fb === 0) return b
+      let hi = b,
+        fhi = fb
+      for (let j = 0; j < 10; j++) {
+        const mid = (a + hi) * 0.5,
+          f = t.sample(x + mid * dx, y + mid * dy, z + mid * dz)
+        if (f > 0) {
+          hi = mid
+          fhi = f
+        } else {
+          a = mid
+          fa = f
+        }
+      }
+      return a - (fa * (hi - a)) / (fhi - fa)
+    }
+    if (b === a) break
+    a = b
+    fa = fb
+  }
+  return -1
 }
 
-// Contact only counts as climbing when pressing into a wall. A sliver of clearance
-// at the sole keeps the upper corner of a ledge from acting as a vertical wall.
-function wall(t, q, dx, dz, r, h) {
-  if (Math.abs(dx) > 0.05 && blocked(t, q.x + Math.sign(dx) * 0.045, q.y + 0.045, q.z, r, h - 0.045))
-    return Math.sign(dx)
-  if (Math.abs(dz) > 0.05 && blocked(t, q.x, q.y + 0.045, q.z + Math.sign(dz) * 0.045, r, h - 0.045))
-    return 2 * Math.sign(dz)
-  return 0
+export function ray(t, x, y, z, dx, dy, dz, limit) {
+  const l = Math.hypot(dx, dy, dz)
+  if (!(limit >= 0) || !Number.isFinite(limit) || !l || !Number.isFinite(l)) return null
+  dx /= l
+  dy /= l
+  dz /= l
+  const dist = trace(t, x, y, z, dx, dy, dz, limit, true)
+  if (dist < 0) return null
+  return { x: x + dx * dist, y: y + dy * dist, z: z + dz * dist, dist }
+}
+
+export function clear(t, a, b) {
+  const y = a.y + height(a) * 0.54
+  const dx = b.x - a.x,
+    dy = b.y + height(b) * 0.54 - y,
+    dz = b.z - a.z
+  const length = Math.hypot(dx, dy, dz)
+  if (length === 0) return t.sample(a.x, y, a.z) <= 0
+  return trace(t, a.x, y, a.z, dx / length, dy / length, dz / length, length, false) < 0
+}
+
+function approach(v, target, dv) {
+  return v + clamp(target - v, -dv, dv)
+}
+
+// Reused scratch contact. The normal is the *negative* density gradient.
+// Check the capsule skin as well as its axis: near a carved join or a slope,
+// the field at the centre alone can substantially misestimate penetration.
+const hit = { x: 0, y: 0, z: 0, depth: 0 }
+function contact(t, x, y, z, r, reach) {
+  const center = t.sample(x, y, z)
+  if (center < -(r + reach) * 3.2) return false
+  const h = 0.075
+  const gx = t.sample(x - h, y, z) - t.sample(x + h, y, z)
+  const gy = t.sample(x, y - h, z) - t.sample(x, y + h, z)
+  const gz = t.sample(x, y, z - h) - t.sample(x, y, z + h)
+  const length = Math.sqrt(gx * gx + gy * gy + gz * gz)
+  if (length < 1e-7) return false
+  const nx = gx / length,
+    ny = gy / length,
+    nz = gz / length
+  const a = x - r * nx,
+    b = y - r * ny,
+    c = z - r * nz
+  const skin = t.sample(a, b, c)
+  const gain = clamp((skin - center) / r, 0.32, 3.2)
+  let depth = skin / gain
+  if (depth < -reach) return false
+  if (Math.abs(depth) > 0.004) {
+    const after = t.sample(a + depth * nx, b + depth * ny, c + depth * nz)
+    if (Math.abs(skin - after) > 0.001) depth *= clamp(skin / (skin - after), 0.55, 1.5)
+  }
+  hit.x = nx
+  hit.y = ny
+  hit.z = nz
+  hit.depth = depth
+  return true
 }
 
 function takeoff(q, speed) {
@@ -36,57 +122,121 @@ function takeoff(q, speed) {
   q.coyote = q.jumpBuffer = 0
 }
 
-function slide(t, q, isX, amount, canStep, r, h) {
-  if (!amount) return false
-  const x = q.x + (isX ? amount : 0),
-    z = q.z + (isX ? 0 : amount)
-  if (!blocked(t, x, q.y, z, r, h)) {
-    q.x = x
-    q.z = z
-    return false
+// Sample four overlapping balls along the vertical capsule. Project walkable
+// contacts vertically so standing on a slope never creates downhill drift.
+// Steeper contacts remove only the velocity pointing into the rock.
+function solve(t, q, r, h, snap) {
+  const span = (h - 2 * r) / 3
+  let grounded = false
+  for (let pass = 0; pass < 3; pass++) {
+    let displaced = false
+    for (let i = 0; i < 4; i++) {
+      const probe = i === 0 && q.vy <= 0 ? snap : 0
+      if (!contact(t, q.x, q.y + r + i * span, q.z, r, probe)) continue
+      const { x: nx, y: ny, z: nz, depth } = hit
+      if (ny >= WALKABLE && i === 0) {
+        if (depth < -0.001 && q.vy > 0) continue
+        const rise = clamp(depth / ny, -snap, 0.31)
+        q.y += rise
+        if (q.vy <= 0) {
+          q.vy = 0
+          grounded = true
+        }
+        continue
+      }
+      if (depth < 0.00001) continue
+      const amount = Math.min(0.28, depth)
+      if (ny < -0.64) {
+        q.y += amount / ny
+        if (q.vy > 0) q.vy = 0
+      } else if (ny > -0.36 && ny < WALKABLE) {
+        // Horizontal resolution lets a climbing player round rough vertical walls.
+        const inv = 1 / (nx * nx + nz * nz)
+        q.x += nx * amount * inv
+        q.z += nz * amount * inv
+        const into = Math.min(0, q.vx * nx + q.vz * nz) * inv
+        q.vx -= nx * into
+        q.vz -= nz * into
+      } else {
+        q.x += amount * nx
+        q.y += amount * ny
+        q.z += amount * nz
+        const into = Math.min(0, q.vx * nx + q.vy * ny + q.vz * nz)
+        q.vx -= nx * into
+        q.vy -= ny * into
+        q.vz -= nz * into
+      }
+      displaced = true
+    }
+    if (!displaced) break
   }
-  // Check the lift at both ends, so we cannot walk through an overhang.
-  if (canStep && !blocked(t, q.x, q.y + 1, q.z, r, h) && !blocked(t, x, q.y + 1, z, r, h)) {
-    q.y += 1
-    q.x = x
-    q.z = z
-    q.stepLift = Math.min(1.15, q.stepLift + 1)
-    return true
+  // Both a wall and a horizontal surface can be equally close to the lower
+  // sphere. At such a seam, also test directly beneath the feet.
+  if (!grounded && q.vy <= 0) {
+    const foot = t.sample(q.x, q.y, q.z)
+    if (foot >= -0.015 && foot < 0.22 && t.sample(q.x, q.y - 0.05, q.z) > foot + 0.015) {
+      const above = t.sample(q.x, q.y + 0.09, q.z)
+      q.y += clamp((0.09 * foot) / Math.max(0.045, foot - above), -0.015, 0.22)
+      grounded = true
+      q.vy = 0
+    }
   }
-  const pos = isX ? x : z
-  const edge = amount > 0 ? Math.floor(pos + r - EPS) - r : Math.floor(pos - r + EPS) + 1 + r
-  if (isX) {
-    q.x = edge
-    q.vx = 0
-  } else {
-    q.z = edge
-    q.vz = 0
+  // A sharp ceiling seam can point the top sphere's gradient sideways.
+  if (!grounded && q.vy >= 0) {
+    const top = q.y + h,
+      head = t.sample(q.x, top, q.z)
+    if (head > 0) {
+      const below = t.sample(q.x, top - r, q.z)
+      if (below < 0) {
+        q.y -= (r * head) / (head - below)
+        q.vy = 0
+      }
+    }
+  }
+  q.grounded = grounded
+}
+
+function grip(t, q, dx, dz, r, h) {
+  const speed = Math.hypot(dx, dz)
+  if (speed < 0.1 || q.wallKick > 0 || speed > 10) return false
+  for (let i = 0; i < 3; i++) {
+    const y = q.y + r + (h - 2 * r) * ((i + 1) % 3) * 0.5
+    // Overlap the walking threshold so a steepening hill cannot stall the
+    // player right at the transition from walking to gripping.
+    if (
+      contact(t, q.x, y, q.z, r, 0.09) &&
+      hit.y < WALKABLE + 0.05 &&
+      hit.y > -0.4 &&
+      dx * hit.x + dz * hit.z < -0.28 * speed
+    )
+      return true
   }
   return false
 }
 
 /**
- * Integrate one fixed tick. dx,dz are target world velocities, jump is an edge.
- * q is plain saveable data. Subtract the optional q.stepLift from the rendered
- * height to soften stair motion without changing the physics or ground contact.
+ * Advance one tick. q stores the feet, world velocities and serializable timers.
+ * dx,dz are desired world velocities; jump is a pressed edge, not a held state.
+ * The result reports an actual takeoff, including a buffered jump on landing.
  */
-export function moveBody(terrain, q, dt, dx, dz, jump = false, hero = false) {
-  const r = radius(q),
+export function moveBody(t, q, dt, dx, dz, jump = false, hero = false) {
+  const boss = q.kind === 'boss',
+    r = boss ? 0.59 : 0.33,
     h = height(q)
   q.vx ??= 0
   q.vy ??= 0
   q.vz ??= 0
-  q.stepLift = Math.max(0, (q.stepLift || 0) - dt * 9)
   q.wallKick = Math.max(0, (q.wallKick || 0) - dt)
   q.jumpBuffer = jump ? 0.12 : Math.max(0, (q.jumpBuffer || 0) - dt)
-  q.grounded = q.vy <= 0 && blocked(terrain, q.x, q.y - 1e-5, q.z, r, h)
+  q.stepLift = 0
+  if (q.grounded === undefined) solve(t, q, r, h, 0.025)
+  if (q.grounded && q.vy > 0) q.grounded = false
   q.coyote = q.grounded ? 0.105 : Math.max(0, (q.coyote || 0) - dt)
   if (q.grounded || q.doubleReady === undefined) q.doubleReady = true
 
-  const side = hero && !q.grounded ? wall(terrain, q, dx, dz, r, h) : 0
-  const dash = Math.hypot(dx, dz) > 10
-  if (dash || Math.hypot(q.vx, q.vz) > 10) {
-    // A dash starts and stops at its requested speed without a long braking tail.
+  const wall = hero && grip(t, q, dx, dz, r, h)
+  const dash = dx * dx + dz * dz > 100
+  if (dash || q.vx * q.vx + q.vz * q.vz > 100) {
     q.vx = dx
     q.vz = dz
     q.wallKick = 0
@@ -95,16 +245,15 @@ export function moveBody(terrain, q, dt, dx, dz, jump = false, hero = false) {
     q.vx = approach(q.vx, dx, gain)
     q.vz = approach(q.vz, dz, gain)
   }
-
   let jumped = false
   if (q.jumpBuffer > 0) {
     if (q.coyote > 0) {
       takeoff(q, 12)
       jumped = true
-    } else if (side) {
-      // The short kick leaves enough air control to turn back to the same wall.
-      if (Math.abs(side) === 1) q.vx = -side * 3.6
-      else q.vz = -Math.sign(side) * 3.6
+    } else if (wall) {
+      const s = 3.6 / Math.hypot(hit.x, hit.z)
+      q.vx = hit.x * s
+      q.vz = hit.z * s
       q.wallKick = 0.06
       q.doubleReady = true
       takeoff(q, 12)
@@ -116,91 +265,33 @@ export function moveBody(terrain, q, dt, dx, dz, jump = false, hero = false) {
     }
   }
 
-  q.climbing = !!side && !jumped && !dash
-  q.vy = Math.max(q.climbing ? -3.2 : -32, q.vy - 30 * dt)
-  const count = Math.max(
-    1,
-    Math.ceil((Math.max(Math.abs(q.vx), Math.abs(q.vy), Math.abs(q.vz)) * dt) / 0.42),
-  )
-  const sub = dt / count
-  let stepped = false
-  for (let i = 0; i < count; i++) {
-    const firstX = Math.abs(q.vx) >= Math.abs(q.vz)
-    if (slide(terrain, q, firstX, (firstX ? q.vx : q.vz) * sub, q.grounded && !stepped, r, h))
-      stepped = true
-    if (slide(terrain, q, !firstX, (firstX ? q.vz : q.vx) * sub, q.grounded && !stepped, r, h))
-      stepped = true
-    if (q.vy === 0) {
-      q.grounded = blocked(terrain, q.x, q.y - 1e-5, q.z, r, h)
-      continue
-    }
-    const y = q.y + q.vy * sub
-    q.grounded = false
-    // A tick can end exactly at a face (within roundoff). Include that
-    // endpoint when testing this motion so grounded is set on impact.
-    if (!blocked(terrain, q.x, y + Math.sign(q.vy) * 2 * EPS, q.z, r, h)) q.y = y
-    else if (q.vy < 0) {
-      q.y = Math.floor(y - EPS) + 1
-      q.grounded = true
-      q.climbing = false
-      q.vy = 0
-      q.coyote = 0.105
-      q.doubleReady = true
-    } else if (q.vy > 0) {
-      q.y = Math.floor(y + h + EPS) - h
-      q.vy = 0
-    }
+  const wasClimbing = q.climbing
+  q.climbing = !!wall && !jumped
+  q.vy = Math.max(-32, q.vy - 30 * dt)
+  if (q.climbing) {
+    q.vy = Math.max(2.3, q.vy)
+    q.doubleReady = true
+  } else if (wasClimbing && !jumped && dx * dx + dz * dz > 0.4 && q.vy > 0) {
+    // Carry the last part of a climb over a rounded lip.
+    q.vy = Math.max(q.vy, 4.6)
   }
-  if (q.grounded && q.jumpBuffer > 0) {
-    takeoff(q, 12)
-    return true
+  const n = Math.max(1, Math.ceil((Math.max(Math.hypot(q.vx, q.vz), Math.abs(q.vy)) * dt) / 0.16))
+  const sub = dt / n
+  for (let i = 0; i < n; i++) {
+    const snap =
+      q.grounded && q.vy <= 0 ? Math.min(0.26, 0.025 + Math.hypot(q.vx, q.vz) * sub * 1.55) : 0.002
+    q.x += q.vx * sub
+    q.y += q.vy * sub
+    q.z += q.vz * sub
+    solve(t, q, r, h, snap)
+  }
+  if (q.grounded) {
+    q.doubleReady = true
+    q.climbing = false
+    if (q.jumpBuffer > 0) {
+      takeoff(q, 12)
+      return true
+    }
   }
   return jumped
-}
-
-// Amanatides–Woo voxel traversal. Distances are metres regardless of vector length.
-// Stepping tied axes together avoids phantom collisions along exact edges and corners.
-export function ray(terrain, x, y, z, dx, dy, dz, limit) {
-  if (!(limit >= 0) || !Number.isFinite(limit)) return null
-  let i = Math.floor(x),
-    j = Math.floor(y),
-    k = Math.floor(z)
-  if (terrain.get(i, j, k)) return { x: i, y: j, z: k, dist: 0 }
-  const length = Math.hypot(dx, dy, dz)
-  if (!length || !Number.isFinite(length)) return null
-  const sx = Math.sign(dx),
-    sy = Math.sign(dy),
-    sz = Math.sign(dz)
-  const tx = dx ? length / Math.abs(dx) : Infinity
-  const ty = dy ? length / Math.abs(dy) : Infinity
-  const tz = dz ? length / Math.abs(dz) : Infinity
-  let ax = dx ? (sx > 0 ? i + 1 - x : x - i) * tx : Infinity
-  let ay = dy ? (sy > 0 ? j + 1 - y : y - j) * ty : Infinity
-  let az = dz ? (sz > 0 ? k + 1 - z : z - k) * tz : Infinity
-  for (;;) {
-    const dist = Math.min(ax, ay, az)
-    if (dist > limit) return null
-    const tie = dist + 1e-10
-    if (ax <= tie) {
-      i += sx
-      ax += tx
-    }
-    if (ay <= tie) {
-      j += sy
-      ay += ty
-    }
-    if (az <= tie) {
-      k += sz
-      az += tz
-    }
-    if (terrain.get(i, j, k)) return { x: i, y: j, z: k, dist }
-  }
-}
-
-export function clear(terrain, a, b) {
-  const y = a.y + height(a) * 0.54
-  const dx = b.x - a.x,
-    dy = b.y + height(b) * 0.54 - y,
-    dz = b.z - a.z
-  return !ray(terrain, a.x, y, a.z, dx, dy, dz, Math.hypot(dx, dy, dz))
 }

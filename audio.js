@@ -35,7 +35,22 @@ const wind = {
   114: [12, 8],
 }
 const bass = [-24, -24, -19, -17, -16, -19, -17, -24, -24, -19, -16, -17, -19, -17, -24, -24]
-const cooldown = { dig: 0.07, slash: 0.07, hit: 0.055, kill: 0.09, coin: 0.055, hurt: 0.2, ui: 0.04 }
+const cooldown = {
+  dig: 0.07,
+  slash: 0.07,
+  hit: 0.055,
+  kill: 0.09,
+  coin: 0.055,
+  hurt: 0.2,
+  ui: 0.04,
+  dirt: 0.087,
+  rock: 0.098,
+  crack: 0.105,
+  gem: 0.135,
+  burst: 0.21,
+  shard: 0.09,
+  sail: 0.25,
+}
 const hz = (n) => 293.665 * 2 ** (n / 12)
 const beat = 30 / 112
 
@@ -186,6 +201,55 @@ function effect(event) {
       note(t, 'triangle', 192 * r, 56, 0.19, 0.29)
       note(t, 'air', 940 * r, 225, 0.24, 0.52)
       note(t + 0.045, 'air', 3100 * r, 610, 0.16, 0.26)
+      break
+    case 'dirt':
+      // A soft thump followed by two light showers of grit.
+      note(t, 'sine', 233 * r, 68, 0.15, 0.25)
+      note(t, 'air', 1370 * r, 262, 0.19, 0.45)
+      note(t + 0.033, 'air', 3690 * r, 572, 0.107, 0.23)
+      note(t + 0.083, 'air', 2160, 472, 0.16, 0.14)
+      break
+    case 'rock':
+      // A short metallic tap over a heavier body resonance.
+      note(t, 'air', 5010 * r, 1450, 0.066, 0.38)
+      note(t, 'triangle', 348 * r, 127, 0.141, 0.21)
+      note(t, 'sine', 1625 * r, 1510 * r, 0.164, 0.102)
+      note(t + 0.014, 'sine', 2324 * r, 2311 * r, 0.237, 0.047)
+      note(t + 0.045, 'air', 810, 183, 0.17, 0.18)
+      break
+    case 'crack':
+      // The individual fragments snap at slightly different times.
+      note(t, 'air', 6500 * r, 1750, 0.087, 0.45, mix, 0.001)
+      note(t, 'triangle', 467 * r, 114, 0.097, 0.156)
+      for (const delay of [0.021, 0.051, 0.094]) {
+        const f = 1690 + 2960 * Math.random()
+        note(t + delay * r, 'air', f, f * 0.17, 0.066, 0.27, mix, 0.001)
+      }
+      note(t + 0.072, 'triangle', 179 * r, 59, 0.184, 0.16)
+      break
+    case 'gem':
+      note(t, 'air', 5410, 1970, 0.07, 0.156)
+      note(t, 'sine', hz(24) * 1.03, hz(24), 0.46, 0.139)
+      note(t + 0.039, 'sine', hz(31), hz(31), 0.5, 0.084)
+      note(t + 0.117, 'sine', hz(36), hz(36), 0.62, 0.048)
+      break
+    case 'burst':
+      note(t, 'air', 3910, 199, 0.35, 0.56, mix, 0.002)
+      note(t, 'triangle', 217 * r, 41, 0.42, 0.33)
+      note(t + 0.026, 'sine', 105, 36, 0.64, 0.4)
+      note(t + 0.058, 'air', 830, 79, 0.71, 0.57, mix, 0.028)
+      note(t + 0.189, 'air', 2310, 220, 0.28, 0.19)
+      break
+    case 'shard':
+      note(t, 'air', 1090, 7110, 0.149, 0.24, mix, 0.034)
+      note(t + 0.015, 'sine', 3015 * r, 710, 0.169, 0.072, mix, 0.016)
+      note(t + 0.036, 'air', 5311, 705, 0.22, 0.25)
+      break
+    case 'sail':
+      note(t, 'air', 321 * r, 2380, 0.69, 0.38, mix, 0.141)
+      note(t + 0.056, 'air', 1360, 387, 0.81, 0.31, mix, 0.19)
+      note(t + 0.031, 'sine', hz(0), hz(12), 0.395, 0.076, mix, 0.052)
+      note(t + 0.116, 'sine', hz(7), hz(19), 0.45, 0.036, mix, 0.085)
       break
     case 'slash':
       note(t, 'air', 720 * r, 5800, 0.18, 0.38, mix, 0.039)

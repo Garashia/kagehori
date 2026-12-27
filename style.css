@@ -1301,3 +1301,205 @@ h3 {
     font-size: 11px;
   }
 }
+/* Chapter four • spring valley */
+#title.live {
+  background: none;
+}
+#title.live .art {
+  height: 100%;
+  mask-image: none;
+  background:
+    linear-gradient(90deg, #080e20cf 0%, #11112875 32%, transparent 61%),
+    linear-gradient(0deg, #0d17278a, transparent 32%);
+}
+#title.live #sparks {
+  display: none;
+}
+#brand {
+  --u: min(11.25vw, 19vh);
+  left: 25%;
+  top: 48%;
+  bottom: auto;
+  transform: translate(-50%, -50%);
+  width: 47vw;
+}
+h1 {
+  filter: drop-shadow(0 4px 0 #251322) drop-shadow(0 5px 14px #0b091eac);
+}
+#brand .chapter {
+  margin-top: 0.74em;
+  font: 900 clamp(16px, calc(var(--u) * 0.156), 30px)/1.6 var(--serif);
+  color: #fff8de;
+  letter-spacing: 0.49em;
+  text-indent: 0.49em;
+  text-shadow: 0 1px 5px #251931;
+  background: linear-gradient(90deg, transparent, #8c182ccc 24%, #a8252bdc 76%, transparent);
+  padding: 0.04em 1.95em;
+}
+.entrance {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+.paint {
+  margin-top: calc(var(--u) * 0.3);
+  height: 2.55em;
+  width: 12em;
+  letter-spacing: 0.12em;
+}
+.sub {
+  margin-top: 0.5em;
+}
+#record {
+  top: 103%;
+}
+#title .disk {
+  background: #120f20ab;
+}
+#title .latin {
+  letter-spacing: 0.49em;
+  color: #ffda90;
+}
+@media (max-aspect-ratio: 19/20) {
+  #title.live .art {
+    background: linear-gradient(
+      180deg,
+      #0e0b25b0,
+      transparent 36%,
+      transparent 63%,
+      #0e0c22bb 87%,
+      #080917eb
+    );
+  }
+  #brand {
+    width: 100%;
+    height: 100%;
+    left: 0;
+    top: 0;
+    transform: none;
+    --u: min(21vw, 10.8vh);
+    padding-top: max(8.5vh, 64px);
+  }
+  #brand .chapter {
+    font-size: clamp(13px, 1.95vh, 22px);
+    margin-top: 0.35em;
+  }
+  #brand .entrance {
+    position: absolute;
+    bottom: max(calc(env(safe-area-inset-bottom) + 27px), 5%);
+    left: 50%;
+    transform: translateX(-50%);
+  }
+  #brand .paint {
+    margin-top: 0;
+    --size: min(6vw, 3.1vh);
+  }
+  #brand .sub {
+    margin-top: 0.36em;
+    height: 2em;
+  }
+}
+@media (max-height: 520px) and (min-aspect-ratio: 19/20) {
+  #brand {
+    --u: min(11.6vw, 18vh);
+    left: 26%;
+    top: 48%;
+  }
+  #brand .chapter {
+    margin-top: 0.28em;
+    font-size: 14px;
+  }
+  #brand .paint {
+    margin-top: 4vh;
+  }
+  #brand .sub {
+    margin-top: 0.33em;
+  }
+}
+#stage:active {
+  cursor: move;
+}
+#shards {
+  position: absolute;
+  top: calc(var(--top) + 5.22em);
+  left: calc(var(--left) + 11em);
+  display: flex;
+  gap: 1px;
+  font-size: clamp(10px, 1.08vw, 15px);
+}
+#shards b {
+  width: 1.1em;
+  height: 1.2em;
+  color: #1e1b3566;
+  filter: drop-shadow(0px 1px 1px #100b22);
+}
+#shards .charged {
+  color: #ffbb3e;
+  filter: drop-shadow(0px 1px 1px #100b22) drop-shadow(0 0 4px #ffc96b);
+}
+#travel {
+  position: absolute;
+  top: 17%;
+  left: 50%;
+  transform: translateX(-50%);
+  min-width: 9.5em;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: clamp(12px, 1.14vw, 17px);
+  letter-spacing: 0.08em;
+  gap: 0.68em;
+  background: linear-gradient(90deg, transparent, #12142bce 18%, #12142bce 82%, transparent);
+  padding: 0.45em 1.6em;
+}
+#axis {
+  color: #ffd98b;
+  font-family: var(--serif);
+  font-weight: 900;
+}
+#volume {
+  font-variant-numeric: tabular-nums;
+}
+#controls #dig {
+  --tint: #be4628;
+  --button: #ffdf88;
+}
+#controls #attack {
+  --tint: #971c35;
+  --button: #ffbaa4;
+}
+#controls #jump {
+  --tint: #166957;
+  --button: #b2ffe3;
+}
+#controls #down {
+  --tint: #935020;
+  --button: #ffda93;
+}
+#controls button {
+  background: radial-gradient(ellipse at 50% 26%, var(--tint), #13142df5 94%);
+  box-shadow:
+    0 4px 0 #0006,
+    0 0 0 2px #131027bd,
+    inset 0 0 0 2px #191528,
+    inset 0 0 0 3px #fff0cb66;
+}
+#controls #dig b {
+  width: 49%;
+  height: 49%;
+}
+@media (max-width: 650px) {
+  #travel {
+    top: calc(var(--top) + 134px);
+  }
+}
+@media (max-height: 500px) and (min-aspect-ratio: 6/5) {
+  #travel {
+    top: 21%;
+    font-size: 10px;
+  }
+  #shards {
+    top: calc(var(--top) + 4.4em);
+  }
+}

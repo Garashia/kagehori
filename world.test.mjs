@@ -1,162 +1,202 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { N, R, BOTTOM, TOP, idx, loc, generate, attach } from './world.js'
-import { moveBody, ray } from './motion.js'
+import { generate, attach, makeLand, index, STEP, N, XZ, BOTTOM, SIZE } from './world.js'
 
-const dt = 1 / 60
-
-test('every cell has a unique reversible address, including negative fractional coordinates', () => {
-  const size = N * N * (TOP - BOTTOM)
-  for (let i = 0; i < size; i++) {
-    const { x, y, z } = loc(i)
-    assert.ok(x >= -R && x < R && z >= -R && z < R && y >= BOTTOM && y < TOP)
-    assert.equal(idx(x + 0.01, y + 0.5, z + 0.99), i)
-  }
-})
-
-test('seeded spawn positions have support and clear headroom, including underground drops', () => {
-  for (let i = 0; i < 36; i++) {
-    const seed = (Math.imul(i, 2654435761) + 100) >>> 0
-    const d = 1 + (i % 12)
-    const { p, gate, decor, enemies, drops, land, boss } = generate({}, d, seed)
-    for (const { x, y, z, kind } of [p, gate, ...decor, ...drops, ...enemies]) {
-      const label = [seed, d, kind, x, y, z].join(' / ')
-      assert.ok(land.get(x, y - 1, z), label)
-      assert.equal(land.get(x, y, z), 0, label)
-      assert.equal(land.get(x, y + 1, z), 0, label)
-    }
-    for (const q of [p, ...enemies]) {
-      const position = [q.x, q.y, q.z]
-      moveBody(land, q, dt, 0, 0)
-      assert.deepEqual([q.x, q.y, q.z], position)
-      assert.ok(q.grounded)
-    }
-    if (boss) assert.ok(enemies.some((q) => q.kind === 'boss'))
-    else assert.ok(drops.filter((q) => q.kind === 'jade').length >= 3)
-  }
-})
-
-// Drive the actual collision solver toward a landing spot. No warps, dash or
-// edits are used to bridge the ravine. The two jump presses are 1/3 second apart.
-function travel(w, x, z, jump) {
-  const { land, p } = w
-  for (let i = 0; i < 90; i++) {
-    const dx = x - p.x,
-      dz = z - p.z
-    const gain = Math.min(12, 6 / Math.hypot(dx, dz))
-    moveBody(land, p, dt, dx * gain, dz * gain, jump && (i === 0 || i === 20), true)
-  }
-  assert.ok(Math.hypot(x - p.x, z - p.z) < 0.05)
-  assert.ok(p.grounded)
-  assert.equal(p.y, land.surface(x, z))
+function near(actual, expected, tolerance = 1e-5) {
+  assert.ok(Math.abs(actual - expected) < tolerance, `${actual} != ${expected}`)
 }
 
-test('both mirrored routes reach their airborne jade, and the central route reaches the gate', () => {
-  for (const d of [1, 2])
-    for (const side of [false, true]) {
-      const w = generate({}, d, 1),
-        m = w.land.mirror
-      travel(w, 0.5, 9.75, false)
-      travel(w, 0.5 - m, 6.5, true)
-      if (side) {
-        travel(w, 0.5 - 5 * m, 2.5, true)
-        travel(w, 0.5 - 7 * m, -1.5, true)
-      } else {
-        travel(w, 0.5 + 2 * m, 2.5, true)
-      }
-      const { p } = w
-      assert.ok(
-        w.drops.some((q) => q.kind === 'jade' && Math.hypot(q.x - p.x, q.y - p.y, q.z - p.z) < 0.05),
-      )
-      if (!side) {
-        travel(w, 0.5, -2.5, true)
-        travel(w, w.gate.x, w.gate.z, false)
-        assert.equal(p.y, w.gate.y)
-      }
-    }
-})
+// Uniform stone isolates the shape of the cutter from generated caves and ore.
+function solid() {
+  const strokes = []
+  const t = makeLand(1, 1, strokes)
+  t.field.fill(2)
+  t.material.fill(1)
+  return { t, strokes }
+}
 
-test('vertical rays agree with solid surfaces over the island, void and cave floors', () => {
-  const { land } = generate({}, 2, 67890)
-  for (let x = -R - 0.5; x < R + 1; x += 2)
-    for (let z = -R - 0.5; z < R + 1; z += 2) {
-      for (const y of [TOP + 1, -5.5, -15.5, -25.5]) {
-        if (land.get(x, y, z)) continue
-        const top = land.surface(x, z, y)
-        const hit = ray(land, x, y, z, 0, -3, 0, y - BOTTOM + 1)
-        if (top < BOTTOM) assert.equal(hit, null)
-        else assert.deepEqual(hit, { x: Math.floor(x), y: top - 1, z: Math.floor(z), dist: y - top })
-      }
-    }
-})
-
-test('a shaft dug underfoot survives saving, falling to its bottom and wall-jumping out', () => {
-  const w = generate({}, 1, 0)
-  const { p, land } = w
-  travel(w, 0.5, 18.5, false)
-  const start = p.y
-  for (let j = 0; j < 12; j++) {
-    const { x, y, z } = ray(land, p.x, start + 0.5, p.z, 0, -1, 0, TOP - BOTTOM)
-    const before = land.get(x, y, z)
-    assert.ok(before)
-    assert.equal(land.cut(x, y, z), before)
-    assert.equal(land.cut(x, y, z), 0)
-    assert.ok(land.dirty.has(idx(x, y, z)))
-    assert.equal(w.removed.length, j + 1)
-    assert.equal(w.removed[j], idx(x, y, z))
+test('129³ samples use X-fast indexing and continuous trilinear density in metres', () => {
+  const { t } = solid()
+  assert.equal(N, 129)
+  assert.equal(SIZE, N ** 3)
+  assert.equal(index(128, 128, 128), SIZE - 1)
+  assert.equal(t.field.length, SIZE)
+  assert.equal(t.material.length, SIZE)
+  assert.equal(t.fresh.length, SIZE)
+  assert.equal(t.sample(-XZ - 1, 0, 0) < 0, true)
+  assert.equal(t.get(0, BOTTOM - 1, 0), false)
+  // A single high corner contributes exactly u*v*w to the interpolated value.
+  const x = 38,
+    y = 52,
+    z = 13
+  t.field[index(x + 1, y + 1, z + 1)] = -6
+  for (const [u, v, w] of [
+    [0, 0, 0],
+    [1, 1, 1],
+    [0.25, 0.88, 0.41],
+    [0.75, 0.56, 0.87],
+  ]) {
+    const density = t.sample((x + u) * STEP - XZ, (y + v) * STEP + BOTTOM, (z + w) * STEP - XZ)
+    near(density, 2 - 8 * u * v * w)
   }
-  assert.ok(land.surface(p.x, p.z) <= start - 12)
-  for (let i = 0; i < 120; i++) moveBody(land, p, dt, 0, 0, false, true)
-  assert.ok(p.grounded)
-  assert.equal(p.y, land.surface(p.x, p.z))
+})
 
+test('generated spawns are supported, with separate jade and boss objectives', () => {
+  for (const [seed, d] of [
+    [0, 1],
+    [1, 2],
+    [0xffffffff, 3],
+    [809, 4],
+    [932681, 8],
+    [29003554, 10],
+  ]) {
+    const w = generate({}, d, seed),
+      t = w.land
+    assert.equal(w.version, 4)
+    assert.equal(t.dirty.size, 0)
+    for (const q of [w.p, w.gate, ...w.enemies, ...w.drops]) {
+      const { x, y, z } = q
+      assert.ok(t.get(x, y - 0.04, z), 'unsupported ' + JSON.stringify(q))
+      assert.ok(!t.get(x, y + 1, z), 'blocked ' + JSON.stringify(q))
+      near(t.sample(x, y, z), 0)
+    }
+    const jade = w.drops.filter((q) => q.kind === 'jade')
+    assert.equal(
+      w.enemies.some((q) => q.kind === 'boss'),
+      d % 3 === 0,
+    )
+    if (w.boss) assert.equal(jade.length, 0)
+    else {
+      assert.ok(jade.length >= 3)
+      assert.ok(jade.some((q) => q.y < 0 && Math.hypot(q.x - w.p.x, q.z - w.p.z) < 1))
+      assert.ok(jade.some((q) => q.y > w.p.y))
+    }
+  }
+})
+
+test('solid arch, floating platform and overhanging cave occupy the same density field', () => {
+  const t = makeLand(0, 1)
+  assert.ok(t.get(8, 9, 1.5))
+  assert.ok(!t.get(8, 5, 1.5))
+  const [x, y, z] = t.perches[1]
+  assert.ok(!t.get(x, y + 1, z))
+  assert.ok(t.get(x, y - 1, z))
+  assert.ok(!t.get(x, y - 6, z))
+  const above = t.surface(0, 14),
+    below = t.surface(0, 14, -5)
+  assert.ok(above > 0 && below < -5)
+  near(t.sample(0, above, 14), 0)
+  near(t.sample(0, below, 14), 0)
+  assert.ok(t.get(0, 0, 14))
+  assert.ok(!t.get(0, -5, 14))
+})
+
+test('subcell offsets move the cut surface without snapping to the 40 cm grid', () => {
+  const { t, strokes } = solid()
+  const a = { x: 0.081, y: 0, z: 0 },
+    b = { ...a, x: 0.153 }
+  const first = t.cut(a, a, 0.7)
+  assert.ok(first.volume > 0)
+  near(t.sample(0.781, 0, 0), 0)
+  const left = t.sample(-0.4, 0, 0)
+  const second = t.cut(b, b, 0.7)
+  assert.ok(second.volume > 0)
+  near(t.sample(0.853, 0, 0), 0)
+  near(t.sample(0.781, 0, 0), -0.072)
+  near(t.sample(-0.4, 0, 0), left)
+  assert.equal(strokes.length, 2)
+})
+
+test('a swept capsule keeps its round endcaps and respects a walking floor', () => {
+  const { t } = solid()
+  const a = { x: -2, y: 0, z: 0.2 },
+    b = { x: 2, y: 0, z: 0.2 }
+  const cut = t.cut(a, b, 1.1, 3, -0.4)
+  assert.ok(cut.volume > 0)
+  assert.ok(t.get(0, -0.6, 0.2))
+  near(t.sample(0, -0.4, 0.4), 0)
+  assert.ok(!t.get(0, 0, 0.2))
+  near(t.sample(0, 0, 1.3), 0)
+  // Offset by 0.8 m along X and 0.6 m along Z from the second endpoint.
+  near(t.sample(2.8, 0, 0.8), -0.1)
+  assert.ok(t.get(3.2, 0, 0.8))
+})
+
+test('edits invalidate the local normal halo, including all eight chunks at a corner', () => {
+  const { t } = solid()
+  const middle = { x: 3.2, y: 3.2, z: 3.2 }
+  t.cut(middle, middle, 0.4)
+  assert.deepEqual(t.dirty, new Set([4 + 5 * 8 + 4 * 64]))
+  t.dirty.clear()
+  const origin = { x: 0, y: 0, z: 0 }
+  t.cut(origin, origin, 0.8)
+  const adjacent = new Set()
+  for (const z of [3, 4]) for (const y of [4, 5]) for (const x of [3, 4]) adjacent.add(x + 8 * y + 64 * z)
+  assert.deepEqual(t.dirty, adjacent)
+})
+
+test('slate cracks twice before releasing, and explosive material reports its position', () => {
+  const { t } = solid()
+  const q = index(64, 80, 64),
+    a = { x: 0, y: 0, z: 0 }
+  t.material[q] = 9
+  for (let i = 1; i <= 2; i++) {
+    const hit = t.cut(a, a, 0.19)
+    assert.equal(hit.crack, 1)
+    assert.equal(hit.counts[9], 0)
+    assert.equal(t.fresh[q], i)
+    assert.ok(t.get(0, 0, 0))
+  }
+  const released = t.cut(a, a, 0.19)
+  assert.equal(released.counts[9], 1)
+  assert.equal(t.fresh[q], 3)
+  assert.ok(!t.get(0, 0, 0))
+  const b = { x: 2, y: 0, z: 0 }
+  t.material[index(69, 80, 64)] = 4
+  const blast = t.cut(b, b, 0.19)
+  assert.equal(blast.counts[4], 1)
+  assert.deepEqual(blast.blast, b)
+})
+
+test('invalid, distant and repeated cuts leave no redundant strokes or dirty chunks', () => {
+  const w = generate({}, 1, 0),
+    t = w.land
+  const a = { x: 0, y: 4.5, z: 14 },
+    b = { x: 0, y: 0, z: 14 }
+  for (const r of [0, -1, 6.01, NaN, Infinity]) assert.equal(t.cut(a, b, r), null)
+  assert.equal(t.cut({ ...a, x: NaN }, b, 1), null)
+  const far = { x: XZ + 10, y: 0, z: 0 }
+  assert.equal(t.cut(far, far, 1), null)
+  assert.equal(w.strokes.length, 0)
+  assert.equal(t.dirty.size, 0)
+  assert.ok(t.cut(a, b, 1.6, 3).counts[2] > 0)
+  t.dirty.clear()
+  assert.equal(t.cut(a, b, 1.6, 3), null)
+  assert.equal(w.strokes.length, 1)
+  assert.equal(t.dirty.size, 0)
+})
+
+test('save contains strokes only and replays exact densities, materials and fresh cuts', () => {
+  const w = generate({}, 1, 6543)
+  const a = { x: 0.0132, y: 4.5112, z: 14 },
+    b = { x: 0.1338, y: -4.3131, z: 14 }
+  assert.ok(w.land.cut(a, b, 1.45, 3))
+  assert.ok(w.land.surface(0, 14) < -5)
+  assert.ok(w.land.cut({ x: 0, y: -9, z: 14 }, { x: -4.3, y: -10, z: 12.3 }, 1.8))
   const saved = JSON.parse(JSON.stringify(w))
   assert.equal('land' in saved, false)
   assert.equal('decor' in saved, false)
-  const restored = attach(saved)
-  assert.equal(attach(saved), restored)
-  assert.deepEqual(restored.blocks, land.blocks)
+  assert.equal(saved.strokes.length, 2)
+  assert.deepEqual(saved.strokes[0].slice(0, 6), [0.013, 4.511, 14, 0.134, -4.313, 14])
+  const loaded = attach(saved)
+  assert.equal(attach(saved), loaded)
+  assert.equal(loaded.dirty.size, 0)
   assert.deepEqual(saved.decor, w.decor)
-  assert.equal(restored.dirty.size, 0)
-
-  const hero = saved.p
-  let touchedWall = false
-  for (let i = 0; i < 240; i++) {
-    moveBody(restored, hero, dt, hero.x < 2 ? 5 : 0, 0, i % 20 === 0 && hero.y < start, true)
-    touchedWall ||= hero.climbing
-  }
-  assert.ok(touchedWall && hero.grounded && hero.x > 1.5)
-  assert.equal(hero.y, start)
-  assert.equal(saved.removed.length, w.removed.length)
-})
-
-test('unloaded edits reproduce exactly, while invalid and repeated cuts leave no extra records', () => {
-  const w = generate({}, 7, 0xffffffff)
-  const { land } = w
-  for (const point of [
-    [-R - 1, 0, 0],
-    [R, 0, 0],
-    [0, BOTTOM - 1, 0],
-    [0, TOP, 0],
-    [0, 0, -R - 1],
-    [0, 0, R],
-  ]) {
-    assert.equal(land.cut(...point), 0)
-  }
-  assert.equal(w.removed.length, 0)
-  for (let i = 0; i < land.blocks.length; i += 349) {
-    const { x, y, z } = loc(i)
-    if (land.cut(x + 0.2, y + 0.5, z + 0.8)) assert.equal(land.cut(x, y, z), 0)
-  }
-  assert.ok(w.removed.length > 0)
-  assert.deepEqual(land.dirty, new Set(w.removed))
-  const loaded = JSON.parse(JSON.stringify(w))
-  const t = attach(loaded)
-  assert.deepEqual(t.blocks, land.blocks)
-  const next = t.blocks.findIndex(Boolean)
-  const { x, y, z } = loc(next)
-  assert.ok(t.cut(x, y, z))
-  assert.equal(loaded.removed.at(-1), next)
-  assert.equal(loaded.removed.length, w.removed.length + 1)
-  assert.deepEqual(attach(JSON.parse(JSON.stringify(loaded))).blocks, t.blocks)
+  for (const name of ['field', 'material', 'fresh']) assert.deepEqual(loaded[name], w.land[name])
+  const c = { x: 0, y: 0, z: -8 }
+  assert.ok(loaded.cut(c, c, 0.78, 3))
+  assert.equal(saved.strokes.length, 3)
+  assert.equal(w.strokes.length, 2)
+  const replay = attach(JSON.parse(JSON.stringify(saved)))
+  assert.deepEqual(replay.field, loaded.field)
 })

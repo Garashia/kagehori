@@ -1,11 +1,13 @@
-import { landscape } from './land.js?v=3'
-import { garden } from './garden.js?v=3'
-import { ray } from './motion.js?v=3'
-import { sky, horizon } from './sky.js?v=3'
-import { SoftwareView } from './software.js?v=3'
+import { section } from './cutaway.js?v=4'
+import { flair } from './flair.js?v=4'
+import { landscape } from './land.js?v=4'
+import { garden } from './garden.js?v=4'
+import { ray } from './motion.js?v=4'
+import { sky, horizon } from './sky.js?v=4'
+import { SoftwareView } from './software.js?v=4'
 import * as T from 'three'
-import { actor } from './actors.js?v=3'
-import { zone, dist, TAU, clamp } from './core.js?v=3'
+import { actor } from './actors.js?v=4'
+import { zone, dist, TAU, clamp } from './core.js?v=4'
 
 const C = (c) => new T.Color(c),
   rand = Math.random
@@ -203,7 +205,7 @@ function treasure(root, kind) {
 
 function daylight(view, angle) {
   const { w, scene: sc, camera, biome } = view
-  const cave = clamp((-w.p.y - 1) / 5, 0, 1)
+  const cave = view.dark
   const fog = C(horizon(biome)).lerp(C(palettes[biome][4]), cave)
   sc.fog.color.copy(fog)
   sc.fog.near = 16 - 10 * cave
@@ -281,6 +283,7 @@ export class View {
     Object.assign(geos, {
       plane: new T.PlaneGeometry(),
       cube: bevel(),
+      chip: new T.DodecahedronGeometry(1),
       spike: new T.ConeGeometry(1, 1, 5),
       shaft: new T.CylinderGeometry(1, 1, 1, 5),
       gem: new T.IcosahedronGeometry(1),
@@ -313,7 +316,7 @@ export class View {
     this.renderer.setSize(innerWidth, innerHeight, false)
     this.camera.aspect = a
 
-    this.distance = a < 0.8 ? 5.4 : 5.15
+    this.distance = a < 0.8 ? 5.35 : 5.46
     this.camera.fov = Math.min(77, 56 + Math.max(0, 1 - a) * 38)
     this.camera.updateProjectionMatrix()
     this.canvas.width = Math.round(clamp(a * 512, 180, 1440))
@@ -358,6 +361,29 @@ export class View {
     sc.add(this.lamp)
     this.terrain = landscape(w, w.land)
     sc.add(this.terrain.group)
+    // A circular cutaway follows the hero inside rock. Let the camera cross
+    // terrain freely. No visibility edits are ever written to the density field.
+    this.lens = { value: 0 }
+    const landMat = this.terrain.material
+    const base = landMat.onBeforeCompile
+    landMat.onBeforeCompile = (shader, renderer) => {
+      base(shader, renderer)
+      shader.uniforms.cutDepth = this.lens
+      shader.fragmentShader =
+        'uniform float cutDepth;\n' +
+        shader.fragmentShader.replace(
+          '#include <clipping_planes_fragment>',
+          `
+      #include <clipping_planes_fragment>
+      if(cutDepth>0.&&vViewPosition.z<cutDepth){
+        vec2 delta=vViewPosition.xy/max(.24,vViewPosition.z)-vec2(0.,.10);
+        float r2=dot(delta,delta);
+        float opening=.155+max(0.,cutDepth-vViewPosition.z)*.137;
+        if(r2<opening) discard;
+        if(r2<opening+.065&&fract(dot(floor(gl_FragCoord.xy),vec2(.25,.5)))>(r2-opening)/.065) discard;
+      }`,
+        )
+    }
     this.terrain.group.children.forEach((c) => {
       c.castShadow = true
     })
@@ -375,6 +401,12 @@ export class View {
     this.flame = new T.PointLight(0xff6819, 12, 5, 1.55)
     this.flame.position.set(0, 1.6, 0.71)
     this.torii.add(this.flame)
+    this.section = section(sc, w.land, this.software)
+    this.flow = flair(sc, w, this.software)
+    this.dark = 0
+    this.occlusion = 0
+    this.pitchSmooth = w.pitch
+    this.focusY = w.p.y
     this.cameraDistance = this.distance
     this.tilt = 0
     this.diveTime = 0
@@ -429,7 +461,7 @@ export class View {
     this.scene.add(g)
     this.entities.set(q, g)
     if (q.friendly != null) {
-      const c = q.friendly ? 0x7eeaff : 0xf536fe
+      const c = q.shard ? 0xffc660 : q.friendly ? 0x7eeaff : 0xf536fe
       mesh(g, geos.gem, mat(c, false), 0, 0, 0, 0.22)
       glow(g, c, 0, 0, 0, 1.44)
     } else if (q.hp != null) {
@@ -440,8 +472,14 @@ export class View {
         if (o.isMesh) o.castShadow = true
       })
       g.blob = shadow(g, kind === 'boss' ? 2.6 : 1.88)
-      if (hero) g.marker = ring(g, 0.51, 0xffda73, 0.8, 0.027)
-      else {
+      if (hero) {
+        g.marker = ring(g, 0.51, 0xffda73, 0.8, 0.027)
+        g.shards = []
+        for (let j = 0; j < 3; j++) {
+          const chunk = mesh(g, geos.gem, mat(0xffc15d, false), 0, 1, 0, 0.078, 0.182, 0.078)
+          g.shards.push(chunk)
+        }
+      } else {
         g.warning = ring(g, 1, 0xff3928, 1, 0.066)
         g.warnGlow = mesh(
           g,
@@ -479,18 +517,19 @@ export class View {
     const o = this.camera.position,
       w = this.w,
       p = w.p
-    const hit = ray(w.land, o.x, o.y, o.z, dir.x, dir.y, dir.z, 16)
-    if (!hit || dist(p, hit) > 8.5) return null
-    return ray(
+    const skip = this.lens.value ? this.lens.value * 0.985 : 0
+    const hit = ray(
       w.land,
-      p.x,
-      p.y + 0.87,
-      p.z,
-      hit.x + 0.5 - p.x,
-      hit.y + 0.5 - p.y - 0.87,
-      hit.z + 0.5 - p.z,
-      9,
+      o.x + dir.x * skip,
+      o.y + dir.y * skip,
+      o.z + dir.z * skip,
+      dir.x,
+      dir.y,
+      dir.z,
+      16,
     )
+    if (!hit || dist(p, hit) > 8.5) return null
+    return ray(w.land, p.x, p.y + 0.87, p.z, hit.x - p.x, hit.y - p.y - 0.87, hit.z - p.z, 9)
   }
   project(q, height = 1.72) {
     const v = zero.set(q.x, q.y + height, q.z).project(this.camera)
@@ -506,13 +545,15 @@ export class View {
       obj.position.set(x, y + 0.06, z)
     }
     const burst = (n, c, power = 1) => {
+      if (this.fx.length > 156) return
+      if (this.software) n = Math.ceil(n * 0.62)
       for (let j = 0; j < n; j++) {
         const a = rand() * TAU,
           sp = (1 + rand() * 3) * power,
           u = Math.sin(a) * sp,
           b = Math.cos(a) * sp,
           h = rand() * 5 + 2
-        const bit = mesh(this.scene, geos.box, mat(c, false))
+        const bit = mesh(this.scene, geos.chip, mat(c, false))
         add(bit, 0.24 + rand() * 0.29, (o, t, k) => {
           o.position.set(x + u * t, y + 0.36 + t * h - t * t * 14, z + b * t)
           o.rotation.set(k * 7, a, k * 4)
@@ -520,10 +561,37 @@ export class View {
         })
       }
     }
+    if (name === 'crack') burst(6, 0x7977aa, 0.74)
     if (name === 'dig') {
-      this.dirty = true
-      burst(7, [0, 0xb57548, 0xffd150, 0x51fefe, 0xff5c1e, 0x626477, 0x80bd39, 0x8897a1, 0xc3a472][v])
-      this.shake = 0.055
+      const colors = [
+        0x9c7d7b, 0xc37c45, 0xffc13a, 0x68faff, 0xff5e37, 0x897f87, 0x8ed551, 0xf8bf68, 0x656a99, 0x353b50,
+        0xffeacf,
+      ]
+      const hard = [5, 8, 9].includes(v),
+        gold = v === 2 || v === 3 || v === 4
+      const heading = Math.atan2(i.dir.x, i.dir.z),
+        energy = clamp(i.volume * 0.095 + 0.46, 0.5, 1.6)
+      for (let j = 0; j < Math.ceil((this.software ? 8 : 15) * energy) && this.fx.length < 150; j++) {
+        const a = heading + Math.PI + (rand() - 0.5) * 5.6
+        const sp = (1.6 + rand() * 4.4) * energy
+        const u = Math.sin(a) * sp,
+          b = Math.cos(a) * sp,
+          h = rand() * 5 + 3
+        const size = (0.065 + rand() * 0.136) * (hard ? 1.24 : 1)
+        const piece = mesh(
+          this.scene,
+          j % 4 ? geos.chip : geos.gem,
+          mat(j % 5 ? colors[v] : gold ? 0xffec9a : 0xffc677, !gold),
+        )
+        add(piece, 0.32 + rand() * 0.34, (o, t, k) => {
+          o.position.set(x + u * t, y + 0.25 + t * h - t * t * 13, z + b * t)
+          o.rotation.set(a + k * 6, k * 8, k * 10)
+          o.scale.setScalar(size * (1 - k * k))
+          o.scale.y *= hard ? 0.8 : 0.6
+          o.scale.z *= gold ? 0.6 : 1.3
+        })
+      }
+      this.shake = Math.max(this.shake, 0.048 * energy)
     }
     if (name === 'jump') burst(4, 0xffedb1, 0.55)
     if (name === 'land') {
@@ -614,16 +682,36 @@ export class View {
               ? 1 - q.wind / q.duration
               : 0,
           q.grounded ? 0 : q.vy > 0 ? 1 : -1,
+          hero && p.boring > 0 ? p.borePitch : undefined,
         )
-        const ground = this.w.land.surface(q.x, q.z, q.y - 0.001)
+        const ground = this.w.land.surface(q.x, q.z, q.y + 0.13)
+        const t = this.w.land
+        const gx = t.sample(q.x - 0.09, ground, q.z) - t.sample(q.x + 0.09, ground, q.z)
+        const gz = t.sample(q.x, ground, q.z - 0.09) - t.sample(q.x, ground, q.z + 0.09)
+        const gy = t.sample(q.x, ground - 0.09, q.z) - t.sample(q.x, ground + 0.09, q.z)
+        const n = new T.Vector3(gx, Math.max(0.035, gy), gz).normalize()
+        g.blob.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), n)
         g.blob.position.y = ground + 0.024 - g.position.y
         g.blob.visible = ground > -33 && q.y - ground < 10
         if (hero) {
+          for (let j = 0; j < 3; j++) {
+            const a = time * 2.95 + j * 2.094
+            g.shards[j].visible = p.shards > j
+            g.shards[j].position.set(
+              Math.sin(a) * 0.97,
+              0.86 + 0.16 * Math.sin(a * 2.4),
+              Math.cos(a) * 0.97,
+            )
+            g.shards[j].rotation.set(0.3, a * 1.7, 0.35)
+          }
+          g.marker.quaternion.copy(g.blob.quaternion)
           g.marker.position.y = ground + 0.036 - g.position.y
           g.marker.visible = !p.grounded && ground > -33
           a.rotation.z = p.dash ? -0.21 : 0
           a.visible = p.inv <= 0 || p.inv > 0.4 || Math.sin(time * 45) > -0.52
         } else {
+          a.rotation.x = q.flight ? (q.flight.t - 0.56) * 16 : 0
+          if (q.flight) a.position.y = 0.72
           g.warning.visible = g.warnGlow.visible = q.wind > 0
           if (q.wind > 0) {
             g.warning.scale.setScalar(q.radius)
@@ -642,7 +730,8 @@ export class View {
     this.flame.intensity = 14 + Math.sin(time * 6)
     this.dust.position.y = Math.sin(time) * 0.2
     this.dust.position.x = Math.sin(time * 0.5) * 0.45
-    this.lamp.position.set(p.x, p.y + 1.82, p.z + 0.12)
+    this.flow(dt, p)
+    this.lamp.position.set(p.x, p.y + 1.78, p.z + 0.12)
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i]
       f.t += dt
@@ -658,58 +747,69 @@ export class View {
     this.sun.position.set(p.x - 12, p.y + 23, p.z + 9)
     const changed = land.dirty.size
     this.terrain.update(p.x, p.y, p.z)
-    if (this.software)
-      for (const c of this.terrain.group.children) {
-        const v = c.position,
-          d = dist(v, p)
-        if (d > 36 || (p.y < -5 && d > 23) || (p.y > 1 && v.y < -10 && d > 19)) c.visible = false
-      }
+    for (const c of this.terrain.group.children) {
+      if (!c.visible) continue
+      const v = c.position,
+        d = dist(v, p)
+      if (this.software && (d > 36 || (p.y < -5 && d > 23))) c.visible = false
+      if (p.y > 1 && v.y < -10 && d > 23) c.visible = false
+    }
     if (changed)
       this.terrain.group.children.forEach((o) => {
         o.castShadow = true
       })
     if (land.get(p.x, p.y + 2, p.z)) this.lamp.position.y = p.y + 1.1
     this.shake *= Math.exp(-dt * 15)
-    // In a shaft, look down at the ninja. If a wall closes in, switch to eye height.
+    if (this.shake < 0.00005) this.shake = 0
     const a = w.yaw
-    this.diveTime = w.diving ? 0.44 : Math.max(0, this.diveTime - dt)
+    this.diveTime = w.diving ? 0.24 : Math.max(0, this.diveTime - dt)
     if (w.looking) this.diveTime = 0
-    const bore = this.diveTime > 0
-    const tilt = bore ? 1.383 : p.vy < -14 && !w.looking ? 1.08 : 0
-    this.tilt += (tilt - this.tilt) * (1 - Math.exp(-dt * (tilt ? 16 : 5.6)))
-    this.air +=
-      ((!p.grounded && p.vy > -12 && w.pitch > 0.14 && w.pitch < 0.62 && !w.looking ? 0.15 : 0) -
-        this.air) *
-      (1 - Math.exp(-dt * 6))
-    const b = this.tilt > 0.01 ? Math.max(w.pitch + this.air, this.tilt) : w.pitch + this.air
+    const diving = this.diveTime > 0
+    const rise = !p.grounded && p.vy > 1 && w.pitch > 0.15 && !w.looking ? 0.14 : 0
+    const target = diving ? 1.02 : p.vy < -14 && !w.looking ? 0.97 : w.pitch + rise
+    this.pitchSmooth += (target - this.pitchSmooth) * (1 - Math.exp(-dt * (w.looking ? 24 : 9)))
+    const b = dt ? this.pitchSmooth : w.pitch
     const ux = -Math.sin(a) * Math.cos(b),
       uy = Math.sin(b),
       uz = Math.cos(a) * Math.cos(b)
+    this.focusY = dt ? p.y + clamp((this.focusY - p.y) * Math.exp(-dt * 19), -0.23, 0.23) : p.y
     const x = p.x,
-      y = p.y + 1.22 - (p.stepLift || 0) * 0.42,
+      y = this.focusY + 1.02,
       z = p.z
-    let max = this.distance
-    for (const off of [-0.16, 0, 0.16]) {
-      const hit = ray(land, x + off * Math.cos(a), y, z + off * Math.sin(a), ux, uy, uz, max + 0.28)
-      if (hit) max = Math.min(max, Math.max(0, hit.dist - 0.27))
-    }
-    const d = (this.cameraDistance = Math.min(
-      max,
-      this.cameraDistance + (max - this.cameraDistance) * Math.min(1, dt * 8),
-    ))
-    this.close = d < 1.88
+    const title = !!this.title
+    const portrait = innerWidth / innerHeight < 0.955
+    const d = title ? (portrait ? 4.24 : 3.87) : this.distance - (p.y < 0 ? 0.5 : 0)
+    if (title && !portrait)
+      this.camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.174, 0, innerWidth, innerHeight)
+    else if (this.camera.view?.enabled) this.camera.clearViewOffset()
+    if (title) this.entities.get(p).body.rotation.y = -0.34 + 0.12 * Math.sin(time * 0.47)
+    else if (!dt) this.entities.get(p).body.rotation.y = p.ang
     const shake = this.shake * (rand() - 0.5)
     this.camera.position.set(x + ux * d + shake, y + uy * d + shake, z + uz * d)
-    const look = b - (this.close ? 0 : 0.11 * clamp(d / this.distance, 0.1, 1))
+    const look = b - (title ? (portrait ? 0.005 : 0.047) : 0.098)
     this.camera.rotation.set(-look, -a, 0, 'YXZ')
     this.camera.updateMatrixWorld()
-    this.entities.get(p).visible = !this.close
+    const hit = ray(land, p.x, p.y + 0.92, p.z, ux, uy, uz, d + 0.18)
+    const roof = ray(land, p.x, p.y + 0.89, p.z, 0, 1, 0, 4.1)
+    const covered = !!(hit || roof || p.y < 1.5)
+    this.close = !!hit
+    this.dark = clamp((2.5 - p.y) / 7 + (covered ? 0.26 : 0), 0, 1)
+    this.lens.value = hit || roof ? d - 0.58 : 0
+    this.scene.userData.cutDepth = this.lens.value
+    this.section(this.camera, this.lens.value, changed, p)
+    this.cameraDistance = d
+    this.entities.get(p).visible = true
     for (const plant of this.green.children) {
       const v = plant.position
       const size = ['maple', 'sakura', 'pine'].includes(plant.name) ? 6 : plant.name === 'flag' ? 3 : 1
       const far = size === 1 ? 16 : this.software ? 28 : 43
       plant.visible = land.get(v.x, v.y - 0.02, v.z) !== 0 && dist(v, p) < far && p.y > -7
-      if (!plant.visible || size === 1) continue
+      if (!plant.visible) continue
+      if (this.lens.value && size === 1 && (v.x - x) * ux + (v.y - y) * uy + (v.z - z) * uz > 0.5) {
+        plant.visible = false
+        continue
+      }
+      if (size === 1) continue
       const along = (v.x - x) * ux + (v.z - z) * uz
       if (
         along > 0 &&
@@ -722,8 +822,9 @@ export class View {
     }
     for (const c of this.rocks.children) {
       const v = c.position
-      c.visible = dist(v, p) < 19 && !!land.get(v.x, v.y - 0.1, v.z)
+      c.visible = dist(v, p) < 14 && !!land.get(v.x, v.y - 0.1, v.z)
     }
+    this.torii.position.y = gate.y
     this.torii.visible = !(
       Math.abs(this.camera.position.z - gate.z) < 1.7 &&
       Math.abs(this.camera.position.x - gate.x) < 3.5 &&

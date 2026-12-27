@@ -1,4 +1,4 @@
-import { View } from './scene.js?v=3'
+import { View } from './scene.js?v=4'
 import {
   Run,
   create,
@@ -19,16 +19,18 @@ import {
   clamp,
   dist,
   TAU,
-} from './core.js?v=3'
-import { icon } from './icons.js?v=3'
-import { audio } from './audio.js?v=3'
+} from './core.js?v=4'
+import { icon } from './icons.js?v=4'
+import { audio } from './audio.js?v=4'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
   }
 document.querySelectorAll('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
-const key = 'kagehori.v3'
-let state = 'title',
+const key = 'kagehori.v4'
+let preview,
+  previewTime = 0,
+  state = 'title',
   run,
   view,
   saved,
@@ -49,7 +51,7 @@ let input = { x: 0, z: 0 },
   popups = []
 try {
   const s = JSON.parse(localStorage.getItem(key))
-  if (s?.version === 3 && s.p && Array.isArray(s.removed)) saved = s
+  if (s?.version === 4 && s.p && Array.isArray(s.strokes)) saved = s
   sound = localStorage.getItem(key + '.sound') !== 'off'
 } catch {
   storageOK = false
@@ -97,7 +99,7 @@ function resumeAudio() {
   if (sound) audio('on')
 }
 function titleInfo() {
-  $('start').querySelector('span').textContent = saved ? '続きから' : '空島へ跳ぶ'
+  $('start').querySelector('span').textContent = saved ? '続きから' : 'いざ、出陣'
   $('record').textContent = saved
     ? '第 ' + saved.d + ' 島　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
     : storageOK
@@ -142,7 +144,10 @@ let mapTimer = 0,
   bank = 0,
   ready = false
 function resize() {
-  if (view) view.resize()
+  if (view) {
+    view.resize()
+    if (state === 'title' && view.w) view.draw(0)
+  }
   const ratio = Math.min(devicePixelRatio, 1.5)
   $('tips').width = innerWidth * ratio
   $('tips').height = innerHeight * ratio
@@ -168,7 +173,10 @@ function hint(text, ms = 4600) {
 function event(type, q, v, i) {
   view.effect(type, q, v, i)
   audio(
-    { take: 'coin', blast: 'dig', smash: 'dig', jump: 'dash', land: 'dig', return: 'gate' }[type] || type,
+    type === 'dig'
+      ? ['dirt', 'dirt', 'gem', 'gem', 'burst', 'rock', 'dirt', 'dirt', 'rock', 'crack', 'rock'][v] || 'dig'
+      : { take: 'coin', blast: 'burst', smash: 'rock', jump: 'sail', land: 'dirt', return: 'gate' }[type] ||
+          type,
   )
   const pop = (txt, color, scale = 1) =>
     popups.push({ x: q.x, y: q.y, z: q.z, h: q.kind === 'boss' ? 2.55 : 1.62, txt, color, scale, t: 0 })
@@ -199,7 +207,9 @@ function clearInput() {
 function setWorld(w) {
   run = new Run(w, event)
   w.diving = false
-  view.setup(w)
+  view.title = false
+  if (view.w !== w) view.setup(w)
+  preview = null
   $('toast').textContent = ''
   popups = []
   clock = 0
@@ -217,8 +227,8 @@ function setWorld(w) {
         ? '鳥居を守る獄門将軍を倒せ'
         : w.d === 1
           ? coarse.matches
-            ? '左で移動　右で視点　「真下」で足元を掘る'
-            : '<kbd>WASD</kbd> 移動　ドラッグで視点　<kbd>Q</kbd> 足元を掘る'
+            ? '左で移動　右で視点　土遁を長押しで潜る'
+            : '<kbd>WASD</kbd> 移動　ドラッグで視点　<kbd>F</kbd> 土遁　<kbd>Q</kbd> 真下'
           : '勾玉を3つ集めるか、島の底を掘り抜け',
     0,
   )
@@ -259,8 +269,23 @@ $('start').onclick = () => {
     )
     return
   }
-  setWorld(saved || create())
+  setWorld(saved || preview || create())
 }
+function showIsland() {
+  if (state !== 'title' || document.hidden) return
+  try {
+    view ??= new View($('stage'))
+    preview ??= create()
+    view.title = true
+    if (view.w !== preview) view.setup(preview)
+    view.draw(0.016)
+    $('title').classList.add('live')
+  } catch (e) {
+    console.error(e)
+    preview = null
+  }
+}
+requestAnimationFrame(showIsland)
 function home() {
   clearInput()
   save()
@@ -271,6 +296,8 @@ function home() {
   $('hud').hidden = true
   $('toast').textContent = ''
   titleInfo()
+  $('title').classList.remove('live')
+  requestAnimationFrame(showIsland)
 }
 function modal(id, title, body, canClose = true) {
   clearInput()
@@ -319,11 +346,11 @@ function help() {
     ],
     [
       'down',
-      '<strong>「真下」で足元に縦穴</strong>。「掘る」を押し続けると視点の方向へ掘り進む。ボタンを押したまま指を上に滑らせれば天井、下に滑らせれば地面を狙える。',
+      '<strong>「真下」で足元に縦穴</strong>。<strong>「土遁」を長押し</strong>で土中を進む。指を上下左右に動かして進路を調整。地中の淡い光は空洞の手掛かり。灰色の硬岩は繰り返し削ろう。',
     ],
     [
       'jump',
-      '<strong>空中でもう一度跳ぶ</strong>と二段跳び。壁に向かって進みながら繰り返し跳ぶと壁蹴り。深い穴からは一時停止の「地表へ戻る」でも脱出できる。',
+      '<strong>空中でもう一度跳ぶ</strong>と二段跳び。壁に向かって進むと自動で登り、跳ぶと壁蹴り。深い穴からは一時停止の「地表へ戻る」でも脱出できる。',
     ],
     [
       'jade',
@@ -331,7 +358,7 @@ function help() {
     ],
     [
       'slash',
-      '<strong>斬撃を長押し</strong>で三段斬り。赤い攻撃予告は影走りで回避。高所からの着地で近くの敵に衝撃を与える。',
+      '<strong>斬撃を長押し</strong>で三段斬り。とどめや三段目で妖を吹き飛ばし、壁ごと砕こう。掘った石は最大3つまで忍者の周りを回り、次の斬撃で飛んでいく。',
     ],
     [
       'spell',
@@ -344,7 +371,7 @@ function help() {
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。クリックで掘削、F で前方、Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。クリックで掘削、F 長押しで土遁、Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -363,8 +390,8 @@ function pause() {
       ' 島　・　討伐 ' +
       p.kills +
       ' 体　・　掘削 ' +
-      p.dug +
-      ' ブロック</p><div class="stack">' +
+      Math.round(p.dug) +
+      ' m³</p><div class="stack">' +
       button('go', '探索を再開', true) +
       button('recall', '地表へ戻る') +
       button('gear', '装備・強化') +
@@ -664,12 +691,12 @@ function drawMap(canvas) {
   const scale = sz / (mini ? 35 : 79)
   ctx.scale(scale, scale)
   if (mini) ctx.translate(-p.x, -p.z)
-  const y = Math.floor(p.y)
+  const y = p.y
   const reach = mini ? 19 : 56
   for (let z = Math.max(-28, Math.floor(p.z) - reach); z < Math.min(28, p.z + reach); z++)
     for (let x = Math.max(-28, Math.floor(p.x) - reach); x < Math.min(28, p.x + reach); x++) {
       const wall = land.get(x, y + 1, z)
-      const ground = land.surface(x, z, y)
+      const ground = land.surface(x, z, y + 0.65)
       if (!wall && ground < -32) continue
       ctx.fillStyle = wall
         ? '#786044'
@@ -680,7 +707,9 @@ function drawMap(canvas) {
             : y < 0
               ? '#466786'
               : '#39725d'
-      ctx.fillRect(x, z, 1.03, 1.03)
+      ctx.beginPath()
+      ctx.arc(x, z, 0.9, 0, TAU)
+      ctx.fill()
     }
   function dot(q, c, r, shape = 'circle') {
     ctx.save()
@@ -734,6 +763,56 @@ function labels(dt) {
     w = innerWidth,
     h = innerHeight
   tip.clearRect(0, 0, w, h)
+  if (p.y < 1.5 || view.close) {
+    const shade = tip.createRadialGradient(w * 0.5, h * 0.52, h * 0.23, w * 0.5, h * 0.5, h * 0.81)
+    shade.addColorStop(0, 'rgba(12,13,49,0)')
+    shade.addColorStop(1, 'rgba(12,13,49,.48)')
+    tip.fillStyle = shade
+    tip.fillRect(0, 0, w, h)
+    // Echoes outline only nearby, occluded spaces under the rock.
+    for (const [x, y, z, rx, ry, rz] of run.w.land.holes) {
+      const dx = x - p.x,
+        dy = y - p.y - 1,
+        dz = z - p.z,
+        l = Math.hypot(dx, dy, dz)
+      const gap = l - Math.max(rx, ry, rz)
+      if (gap < 0.35 || gap > 6.5) continue
+      let occluded = false
+      for (let j = 0.9; j < l - 1; j += 0.44)
+        if (run.land.get(p.x + (dx * j) / l, p.y + 1 + (dy * j) / l, p.z + (dz * j) / l)) {
+          occluded = true
+          break
+        }
+      if (!occluded) continue
+      const [u, v] = view.project({ x, y, z }, 0)
+      if (u < 0 || v < 0 || u > w || v > h) continue
+      const r = clamp(((rx + ry) * h * 0.076) / (l * 0.5), 18, h * 0.18)
+      tip.save()
+      tip.translate(u, v)
+      tip.scale(1, ry / rx)
+      tip.beginPath()
+      for (let j = 0; j <= 60; j++) {
+        const a = (j * TAU) / 60
+        const m = r * (1 + 0.093 * Math.sin(5 * a + x) + 0.068 * Math.cos(3 * a - z))
+        tip.lineTo(m * Math.cos(a), m * Math.sin(a))
+      }
+      tip.closePath()
+      tip.globalAlpha = clamp((7 - gap) * 0.105, 0.09, 0.51)
+      const glimmer = tip.createRadialGradient(0, 0, 0, 0, 0, r * 1.08)
+      glimmer.addColorStop(0, '#19bafa00')
+      glimmer.addColorStop(0.8, '#2edaf259')
+      glimmer.addColorStop(1, '#83faffb0')
+      tip.fillStyle = glimmer
+      tip.fill()
+      tip.lineWidth = 1.5
+      tip.shadowColor = '#34fff6'
+      tip.shadowBlur = 8
+      tip.strokeStyle = '#cfffff'
+      tip.setLineDash([3, 4])
+      tip.stroke()
+      tip.restore()
+    }
+  }
   const target = open
     ? gate
     : boss
@@ -776,11 +855,9 @@ function labels(dt) {
       tip.restore()
     }
   }
-  if (view.close || held.dig || pressed.KeyF || pressed.KeyX || bore) {
+  if (held.dig || pressed.KeyF || pressed.KeyX || bore) {
     const aim = run.aim(pressed.KeyX ? 'up' : 'dig', bore?.tilt)
-    const [x, y] = aim
-      ? view.project({ x: aim.x + 0.5, y: aim.y + 0.5, z: aim.z + 0.5 }, 0)
-      : [w / 2, h / 2]
+    const [x, y] = aim ? view.project(aim, 0) : [w / 2, h / 2]
     tip.save()
     tip.translate(x, y)
     tip.beginPath()
@@ -794,7 +871,7 @@ function labels(dt) {
     tip.restore()
   }
   for (const e of enemies) {
-    if (dist(p, e) > 12 || e.kind === 'boss' || (e.hp === e.max && !e.elite)) continue
+    if (e.hp <= 0 || dist(p, e) > 12 || e.kind === 'boss' || (e.hp === e.max && !e.elite)) continue
     const [x, y] = view.project(e, e.elite ? 2.13 : 1.66),
       len = clamp(w / 24, 30, 62)
     tip.fillStyle = '#040c18'
@@ -830,6 +907,16 @@ function updateHUD(dt) {
   ui('power', p.ki + ' / 100')
   ui('level', p.level)
   ui('gold', p.gold)
+  const shards = $('shards')
+  if (shards.dataset.count !== String(p.shards)) {
+    shards.dataset.count = p.shards
+    Array.from(shards.children).forEach((node, i) => node.classList.toggle('charged', p.shards > i))
+  }
+  $('travel').hidden = !(p.boring > 0 || p.climbing)
+  if (!$('travel').hidden) {
+    ui('axis', p.climbing ? '壁登り' : p.borePitch > 1.18 ? '潜行' : p.borePitch < -1.18 ? '浮上' : '土遁')
+    ui('volume', Math.round(p.dug) + ' m³')
+  }
   ui('altitude', (p.y >= 0 ? '標高 ' : '地下 ') + Math.round(Math.abs(p.y)) + ' m')
   $('hp').style.width = (100 * p.hp) / s.hp + '%'
   $('ki').style.width = p.ki + '%'
@@ -853,7 +940,7 @@ function updateHUD(dt) {
   mapTimer -= dt
   if (mapTimer <= 0 || dt === 0) {
     drawMap($('map').firstChild)
-    mapTimer = 0.11
+    mapTimer = 0.23
   }
   labels(dt)
 }
@@ -1008,7 +1095,7 @@ for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down']) {
     if (!bore || a !== 'dig' || !el.hasPointerCapture(e.pointerId)) return
     const dy = e.clientY - bore.y
     if (Math.abs(dy) > 5 || Math.abs(e.clientX - bore.x) > 6) {
-      bore.tilt = clamp(bore.start + dy * 0.018, -Math.PI / 2, Math.PI / 2)
+      bore.tilt = clamp(bore.start + dy * 0.02, -Math.PI / 2, Math.PI / 2)
       run.w.pitch = clamp(bore.tilt, -1.43, 1.43)
       run.w.yaw = bore.yaw + (e.clientX - bore.x) * 0.01
     }
@@ -1018,7 +1105,10 @@ for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down']) {
     el.onpointercancel =
       () => {
         held[a] = false
-        if (a === 'dig') bore = null
+        if (a === 'dig' && bore) {
+          if (Math.abs(run.w.pitch) > 1.02) run.w.pitch = 0.3
+          bore = null
+        }
         el.classList.remove('pressed')
       }
   el.onclick = (e) => {
@@ -1113,8 +1203,20 @@ addEventListener('pagehide', save)
 const tick = 1 / 60
 function loop(now) {
   requestAnimationFrame(loop)
+  if (
+    state === 'title' &&
+    preview &&
+    view?.w === preview &&
+    !document.hidden &&
+    now - previewTime >= (view.software ? 122 : 32)
+  ) {
+    const dt = Math.min(0.2, (now - previewTime) / 1000)
+    previewTime = now
+    preview.time += dt
+    view.draw(dt)
+  }
   if (state !== 'play') return
-  const dt = clamp((now - last) / 1000, 0, 0.1)
+  const dt = clamp((now - last) / 1000, 0, 0.14)
   last = now
   if (ready) {
     bank += dt

@@ -385,7 +385,44 @@ function ninja(rig) {
       [-1.055, 0.134, -0.293, 0.002],
     ])
   })
-  return (t, m, a, air = 0) => {
+  // The digging kunai has gold collars and three spiral cutting flutes.
+  // Its local +Y is the point, so the wrist can follow the camera pitch.
+  const steelBlue = 0x356097
+  const auger = part(body, 'earth-kunai', [0.427, 0.415, 0.175], ({ hull, face }) => {
+    hull(
+      [
+        [-0.21, 0.055, 0.055, gold],
+        [-0.17, 0.052, 0.052, ink],
+        [0.115, 0.054, 0.054, steelBlue],
+        [0.168, 0.151, 0.151, gold],
+        [0.228, 0.175, 0.175, ink],
+        [0.286, 0.129, 0.129, steelBlue],
+        [0.36, 0.165, 0.165, 0x29f4ed],
+        [0.42, 0.161, 0.161, ink],
+        [1.18, 0.01, 0.01, snow],
+      ],
+      8,
+    )
+    for (let j = 0; j < 3; j++) {
+      let previous
+      for (let i = 0; i <= 9; i++) {
+        const t = i / 9,
+          angle = (j * Math.PI * 2) / 3 + t * 4.7,
+          y = 0.413 + 0.823 * t,
+          r = 0.224 * (1 - t) + 0.003
+        const pt = (theta, k) => [r * k * Math.sin(theta), y, r * k * Math.cos(theta)]
+        const edge = [pt(angle - 0.87, 0.64), pt(angle, 1.2), pt(angle + 0.97, 0.68)]
+        if (previous) {
+          face(i % 4 === 1 ? 0xd9ffff : 0x70fff0, previous[0], previous[1], edge[1], edge[0])
+          face(i > 5 ? silver : steelBlue, previous[1], previous[2], edge[2], edge[1])
+        }
+        previous = edge
+      }
+    }
+  })
+  return (t, m, a, air = 0, borePitch) => {
+    auger.visible = Number.isFinite(borePitch)
+    sword.visible = !auger.visible
     const lift = Math.abs(air),
       step = Math.sin(t * 15) * m * (1 - lift),
       slash = Math.sin(Math.PI * a)
@@ -408,6 +445,24 @@ function ninja(rig) {
       -0.4 * slash,
       -0.98 - 0.13 * step + 1.47 * slash + 0.47 * air,
     )
+    if (auger.visible) {
+      const down = Math.sin(borePitch),
+        strike = Math.sin(Math.PI * Math.min(1, a * 1.28))
+      const lean = 0.43 * down + 0.11 + 0.14 * strike
+      body.rotation.set(lean, -0.32 + 0.35 * strike, -0.135)
+      body.position.y = 0.062 - 0.081 * strike
+      head.rotation.set(0.21 * down - 0.23, 0.12, -0.071)
+      legs[0].rotation.x = -0.49
+      legs[1].rotation.x = 0.52
+      scarf.rotation.x = 0.11 + 0.4 * strike - 0.19 * down
+      auger.rotation.set(
+        Math.PI * 0.5 + borePitch - lean - 0.49 * (1 - strike),
+        t * 24,
+        -0.23 + 0.155 * strike + Math.min(0, down) * 0.218,
+        'XZY',
+      )
+      auger.position.set(0.427, 0.42 - 0.18 * down * strike, 0.16 + 0.24 * strike * Math.cos(borePitch))
+    }
   }
 }
 
@@ -772,7 +827,8 @@ export function actor(kind) {
         : kind === 'mushroom'
           ? mushroom(rig)
           : ogre(rig, kind === 'boss')
-  root.userData.animate = (time, move = 0, attack = 0, air = 0) => update(time, move, attack, air)
+  root.userData.animate = (time, move = 0, attack = 0, air = 0, borePitch) =>
+    update(time, move, attack, air, borePitch)
   update(0, 0, 0)
   return root
 }
