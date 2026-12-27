@@ -1,4 +1,4 @@
-import { View } from './scene.js'
+import { View } from './scene.js?v=2'
 import {
   Run,
   create,
@@ -243,7 +243,7 @@ $('start').onclick = () => {
     modal(
       'error',
       '描画を開始できません',
-      '<p>WebGL 2 を利用できるブラウザで開いてください。端末のグラフィック設定もご確認ください。</p>',
+      '<p>ブラウザの描画機能を初期化できませんでした。ページを再読み込みするか、別のブラウザで開いてください。</p>',
     )
     return
   }

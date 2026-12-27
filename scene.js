@@ -1,3 +1,4 @@
+import { SoftwareView } from './software.js'
 import * as T from 'three'
 import { actor } from './actors.js'
 import { loc, zone, dist, TAU, clamp, yaw } from './core.js'
@@ -389,12 +390,20 @@ function terrain(scene, w) {
 }
 export class View {
   constructor(canvas) {
-    this.renderer = new T.WebGLRenderer({
-      canvas,
+    const gl = canvas.getContext('webgl2', {
       alpha: false,
       antialias: true,
       powerPreference: 'high-performance',
     })
+    this.renderer = !gl
+      ? new SoftwareView(canvas)
+      : new T.WebGLRenderer({
+          context: gl,
+          canvas,
+          alpha: false,
+          antialias: true,
+          powerPreference: 'high-performance',
+        })
     this.camera = new T.PerspectiveCamera(40, 1, 0.1, 80)
     geos.light = gradient()
     geos.shadow = new T.MeshBasicMaterial({
