@@ -1,4 +1,4 @@
-import { View } from './scene.js?v=2'
+import { View } from './scene.js?v=3'
 import {
   Run,
   create,
@@ -16,22 +16,18 @@ import {
   value,
   price,
   sell,
-  loc,
-  N,
-  idx,
   clamp,
   dist,
-  yaw,
   TAU,
-} from './core.js'
-import { icon } from './icons.js'
-import { audio } from './audio.js'
+} from './core.js?v=3'
+import { icon } from './icons.js?v=3'
+import { audio } from './audio.js?v=3'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
   }
 document.querySelectorAll('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
-const key = 'kagehori.v1'
+const key = 'kagehori.v3'
 let state = 'title',
   run,
   view,
@@ -48,10 +44,12 @@ let input = { x: 0, z: 0 },
   queued = {},
   stickID = null,
   origin,
+  cameraDrag = null,
+  bore = null,
   popups = []
 try {
   const s = JSON.parse(localStorage.getItem(key))
-  if (s?.version === 1 && s.p && s.tiles.length === N * N) saved = s
+  if (s?.version === 3 && s.p && Array.isArray(s.removed)) saved = s
   sound = localStorage.getItem(key + '.sound') !== 'off'
 } catch {
   storageOK = false
@@ -99,9 +97,9 @@ function resumeAudio() {
   if (sound) audio('on')
 }
 function titleInfo() {
-  $('start').querySelector('span').textContent = saved ? '続きから' : '潜入開始'
+  $('start').querySelector('span').textContent = saved ? '続きから' : '空島へ跳ぶ'
   $('record').textContent = saved
-    ? '地下 ' + saved.d + ' 階　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
+    ? '第 ' + saved.d + ' 島　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
     : storageOK
       ? ''
       : 'この環境では進行を保存できません'
@@ -129,7 +127,15 @@ const tip = $('tips').getContext('2d')
 const actionIcons = ['slash', 'armor', 'charm']
 const safeText = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const coarse = matchMedia('(pointer:coarse)')
-const actionKeys = { KeyJ: 'attack', KeyK: 'dash', Space: 'dash', KeyL: 'spell' }
+const actionKeys = {
+  KeyJ: 'attack',
+  KeyK: 'dash',
+  Space: 'jump',
+  KeyL: 'spell',
+  KeyF: 'dig',
+  KeyQ: 'down',
+  KeyX: 'up',
+}
 let mapTimer = 0,
   delayedAttack = 0,
   last = 0,
@@ -161,9 +167,11 @@ function hint(text, ms = 4600) {
 }
 function event(type, q, v, i) {
   view.effect(type, q, v, i)
-  audio(type === 'take' ? 'coin' : type === 'blast' || type === 'smash' ? 'dig' : type)
+  audio(
+    { take: 'coin', blast: 'dig', smash: 'dig', jump: 'dash', land: 'dig', return: 'gate' }[type] || type,
+  )
   const pop = (txt, color, scale = 1) =>
-    popups.push({ x: q.x, z: q.z, h: q.kind === 'boss' ? 2.55 : 1.62, txt, color, scale, t: 0 })
+    popups.push({ x: q.x, y: q.y, z: q.z, h: q.kind === 'boss' ? 2.55 : 1.62, txt, color, scale, t: 0 })
   if (type === 'text') pop(v, i)
   if (type === 'hit') pop(v + (i ? '!' : ''), i ? '#ffd14d' : '#fff9da', i ? 1.45 : 1)
   if (type === 'coin') pop('+' + v + ' 両', '#ffdb62')
@@ -173,6 +181,7 @@ function event(type, q, v, i) {
     toast(v, i)
   }
   if (type === 'take' && q.kind === 'jade') pop('勾玉 +1', '#ffdc61')
+  if (type === 'return') toast('地表に帰還', '#9bffdc', 1300)
   if (type === 'gate') toast('封印解除　鳥居へ戻れ', '#6ffff0', 3400)
 }
 function clearInput() {
@@ -181,39 +190,42 @@ function clearInput() {
   held = {}
   queued = {}
   delayedAttack = 0
-  stickID = null
+  stickID = cameraDrag = bore = null
+  if (run) run.w.looking = run.w.diving = false
   $('stick').removeAttribute('style')
   $('stick').firstChild.removeAttribute('style')
   document.querySelectorAll('.pressed').forEach((n) => n.classList.remove('pressed'))
 }
 function setWorld(w) {
   run = new Run(w, event)
+  w.diving = false
   view.setup(w)
+  $('toast').textContent = ''
   popups = []
   clock = 0
   mapTimer = 0
   ready = false
   $('title').hidden = true
   $('hud').hidden = false
-  $('floor').innerHTML = '<strong>地下 ' + w.d + ' 階</strong>' + zones[zone(w.d)]
+  $('floor').innerHTML = '<strong>第 ' + w.d + ' 島</strong>' + zones[zone(w.d)]
   $('quest').dataset.key = ''
   resize()
-  const tutorial = w.d === 1 && w.time < 5
   hint(
-    tutorial
-      ? coarse.matches
-        ? '左で移動・掘削　右の斬撃を長押し'
-        : '<kbd>WASD</kbd> 移動・掘削　<kbd>J</kbd> 長押しで三段斬り'
-      : w.open
-        ? '光る鳥居へ戻れ'
-        : w.boss
-          ? '赤い予告を影走りで避けろ'
-          : '金色の勾玉を3つ集めろ',
+    w.open
+      ? '光る鳥居へ戻れ'
+      : w.boss
+        ? '鳥居を守る獄門将軍を倒せ'
+        : w.d === 1
+          ? coarse.matches
+            ? '左で移動　右で視点　「真下」で足元を掘る'
+            : '<kbd>WASD</kbd> 移動　ドラッグで視点　<kbd>Q</kbd> 足元を掘る'
+          : '勾玉を3つ集めるか、島の底を掘り抜け',
     0,
   )
   if (w.boss && !w.open) audio('boss')
   save()
   if (w.p.hp <= 0) dead()
+  else if (w.through) descend()
   else if (w.p.choices.length) choice()
   else play()
 }
@@ -301,28 +313,38 @@ function help() {
   resumeAudio()
   audio('ui')
   const lines = [
-    ['jade', '<strong>金色の勾玉を4つのうち3つ</strong>集め、光る鳥居へ。3階ごとに将軍が待ち受ける。'],
     [
       'pick',
-      '<strong>左スティックで移動・掘削</strong>。土壁は進むだけで掘れる。金は小判、青い結晶は回復、赤い結晶は周囲を爆破。',
+      '<strong>掘りたい地形をタップ</strong>。手が届く土、石、床、壁、天井を崩せる。左スティックで移動、右側をスワイプして辺りを見渡そう。',
     ],
-    ['slash', '<strong>斬撃は長押し</strong>で近くの敵に三段斬り。三段目は周囲を一掃する。'],
     [
-      'dash',
-      '<strong>影走り</strong>は進行方向へ無敵で突進。赤い攻撃予告から逃げたり、壁を掘り抜いて敵を斬ったりできる。',
+      'down',
+      '<strong>「真下」で足元に縦穴</strong>。「掘る」を押し続けると視点の方向へ掘り進む。ボタンを押したまま指を上に滑らせれば天井、下に滑らせれば地面を狙える。',
     ],
-    ['spell', '掘削と斬撃で青い忍気をため、<strong>忍術</strong>で周囲の敵と岩を吹き飛ばす。'],
     [
-      'bag',
-      '宝箱は近づくと開く。<strong>袋</strong>で装備を交換・強化。倒れても装備と成長を引き継ぎ、同じ階に再挑戦。',
+      'jump',
+      '<strong>空中でもう一度跳ぶ</strong>と二段跳び。壁に向かって進みながら繰り返し跳ぶと壁蹴り。深い穴からは一時停止の「地表へ戻る」でも脱出できる。',
     ],
+    [
+      'jade',
+      '<strong>勾玉5つのうち3つ</strong>で伝説の装備を入手。鳥居から次の島へ。3島ごとに将軍が出現する。島の底まで掘り抜いて先に進むこともできる。',
+    ],
+    [
+      'slash',
+      '<strong>斬撃を長押し</strong>で三段斬り。赤い攻撃予告は影走りで回避。高所からの着地で近くの敵に衝撃を与える。',
+    ],
+    [
+      'spell',
+      '掘削と斬撃で忍気をためて<strong>忍術</strong>を発動。金鉱は小判、青い結晶は回復、赤い結晶は連鎖爆発を起こす。',
+    ],
+    ['bag', '宝箱は近づくと開く。道具袋で装備を交換・強化。倒れても装備と成長を引き継げる。'],
   ]
   modal(
     'help',
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD / 矢印で移動、J で斬撃、K / Space で影走り、L で忍術。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。クリックで掘削、F で前方、Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -336,14 +358,15 @@ function pause() {
   modal(
     'pause',
     '一時停止',
-    '<p>地下 ' +
+    '<p>第 ' +
       w.d +
-      ' 階　・　討伐 ' +
+      ' 島　・　討伐 ' +
       p.kills +
       ' 体　・　掘削 ' +
       p.dug +
-      ' 回</p><div class="stack">' +
+      ' ブロック</p><div class="stack">' +
       button('go', '探索を再開', true) +
+      button('recall', '地表へ戻る') +
       button('gear', '装備・強化') +
       button('manual', '遊び方') +
       button('home', 'タイトルへ') +
@@ -357,6 +380,10 @@ function pause() {
       '<button id="reset" style="font-size:12px;color:#acb7c3;padding:8px">最初から遊ぶ</button>',
   )
   $('go').onclick = play
+  $('recall').onclick = () => {
+    run.surface()
+    play()
+  }
   $('gear').onclick = () => inventory()
   $('home').onclick = home
   $('manual').onclick = help
@@ -364,9 +391,9 @@ function pause() {
     modal(
       'reset',
       '最初から遊ぶ',
-      '<p>地下 ' +
+      '<p>第 ' +
         w.d +
-        ' 階までの装備・レベル・進行を消して、1階から新しく始めますか？</p><div class="row">' +
+        ' 島までの装備・レベル・進行を消して、第1島から新しく始めますか？</p><div class="row">' +
         button('no', 'やめる', true) +
         button('yes', '消して開始') +
         '</div>',
@@ -386,11 +413,11 @@ function dead() {
   modal(
     'dead',
     '力尽きた',
-    '<p>地下 ' +
+    '<p>第 ' +
       d +
-      ' 階　／　討伐 ' +
+      ' 島　／　討伐 ' +
       p.kills +
-      ' 体</p><p>装備、レベル、小判を持ったまま、新しい地形の同じ階に挑めます。</p><div class="stack">' +
+      ' 体</p><p>装備、レベル、小判を持ったまま、新しい地形の同じ島に挑めます。</p><div class="stack">' +
       button('again', 'もう一度挑む', true) +
       button('home', 'タイトルへ') +
       '</div>',
@@ -408,25 +435,25 @@ function descend() {
   audio('gate')
   modal(
     'descend',
-    '地下 ' + d + ' 階 突破',
+    run.w.through ? '島の底を掘り抜いた！' : '第 ' + d + ' 島 突破',
     '<p>次は <strong>' +
       zones[zone(d + 1)] +
-      '</strong>　地下 ' +
+      '</strong>　第 ' +
       (d + 1) +
-      ' 階</p><p>体力を28%回復して' +
-      ((d + 1) % 3 === 0 ? '将軍との決戦へ。' : '次の階へ。') +
+      ' 島</p><p>体力を28%回復して' +
+      ((d + 1) % 3 === 0 ? '将軍との決戦へ。' : '次の島へ。') +
       '</p><div class="stack">' +
-      button('down', 'さらに深く', true) +
-      button('stay', 'この階を探る') +
+      button('nextIsland', '次の島へ', true) +
+      button('stay', '地表に戻って探索') +
       '</div>',
     false,
   )
-  $('down').onclick = () => {
+  $('nextIsland').onclick = () => {
     p.hp = Math.min(run.s.hp, p.hp + Math.ceil(run.s.hp * 0.28))
     setWorld(floor(p, d + 1))
   }
   $('stay').onclick = () => {
-    p.z = run.w.gate.z + 1.72
+    run.surface()
     play()
   }
 }
@@ -544,9 +571,9 @@ function inventory(selected) {
     strong +
     '<small>' +
     slots[selected.slot] +
-    ' / 地下' +
+    ' / 第' +
     selected.depth +
-    '階</small><p>' +
+    '島</small><p>' +
     attr[selected.slot] +
     ' +' +
     value(selected) +
@@ -616,7 +643,7 @@ function mapWindow() {
   audio('ui')
   modal(
     'map',
-    '地下 ' + run.w.d + ' 階　地図',
+    '第 ' + run.w.d + ' 島　地図',
     '<canvas id="chart" width="600" height="600"></canvas><p><strong>◆ 勾玉</strong>　<span style="color:#ffa253">■ 宝箱</span>　<span style="color:#4dffde">門 鳥居</span>　<span style="color:#ff6960">● 妖</span>　白 自分</p><div class="row">' +
       button('mapBack', '閉じる', true) +
       '</div>',
@@ -626,23 +653,40 @@ function mapWindow() {
 }
 $('map').onclick = mapWindow
 function drawMap(canvas) {
-  const { tiles, gate, drops, enemies, p, open } = run.w,
+  const { land, gate, drops, enemies, p, open, yaw } = run.w,
     ctx = canvas.getContext('2d'),
-    sz = canvas.width
+    sz = canvas.width,
+    mini = sz < 500
   ctx.clearRect(0, 0, sz, sz)
   ctx.save()
   ctx.translate(sz * 0.5, sz * 0.5)
-  ctx.rotate(yaw)
-  ctx.scale(sz / 55, sz / 55)
-  for (let i = 0; i < N * N; i++) {
-    const { x, z } = loc(i)
-    ctx.fillStyle = ['#516071', '#242933', '#755632', '#136787', '#a84238', '#111a25'][tiles[i]]
-    ctx.fillRect(x - 1, z - 1, 2, 2)
-  }
+  ctx.rotate(-yaw)
+  const scale = sz / (mini ? 35 : 79)
+  ctx.scale(scale, scale)
+  if (mini) ctx.translate(-p.x, -p.z)
+  const y = Math.floor(p.y)
+  const reach = mini ? 19 : 56
+  for (let z = Math.max(-28, Math.floor(p.z) - reach); z < Math.min(28, p.z + reach); z++)
+    for (let x = Math.max(-28, Math.floor(p.x) - reach); x < Math.min(28, p.x + reach); x++) {
+      const wall = land.get(x, y + 1, z)
+      const ground = land.surface(x, z, y)
+      if (!wall && ground < -32) continue
+      ctx.fillStyle = wall
+        ? '#786044'
+        : ground < y - 3
+          ? '#18283a'
+          : ground < y - 1
+            ? '#244659'
+            : y < 0
+              ? '#466786'
+              : '#39725d'
+      ctx.fillRect(x, z, 1.03, 1.03)
+    }
   function dot(q, c, r, shape = 'circle') {
     ctx.save()
     ctx.translate(q.x, q.z)
-    ctx.rotate(-yaw)
+    ctx.globalAlpha = Math.abs(q.y - p.y) > 4 ? 0.54 : 1
+    ctx.rotate(yaw)
     ctx.fillStyle = c
     ctx.strokeStyle = '#071326'
     ctx.lineWidth = 0.45
@@ -664,13 +708,25 @@ function drawMap(canvas) {
   }
   ctx.save()
   ctx.translate(gate.x, gate.z)
-  ctx.rotate(-yaw)
+  ctx.rotate(yaw)
   ctx.fillStyle = open ? '#52ffdd' : '#6bb8b2'
   ctx.fillRect(-2.45, -1.5, 4.9, 0.65)
   ctx.fillRect(-2, -0.17, 4, 0.45)
   for (let x of [-1.3, 1.3]) ctx.fillRect(x - 0.29, -1, 0.58, 3.1)
   ctx.restore()
-  dot(p, '#fff', 1.37)
+  ctx.translate(p.x, p.z)
+  ctx.rotate(yaw)
+  ctx.beginPath()
+  ctx.moveTo(0, -2.1)
+  ctx.lineTo(1.34, 1.4)
+  ctx.lineTo(0, 0.83)
+  ctx.lineTo(-1.34, 1.4)
+  ctx.closePath()
+  ctx.lineWidth = 0.44
+  ctx.strokeStyle = '#030818'
+  ctx.stroke()
+  ctx.fillStyle = '#fff'
+  ctx.fill()
   ctx.restore()
 }
 function labels(dt) {
@@ -683,28 +739,59 @@ function labels(dt) {
     : boss
       ? enemies.find((e) => e.kind === 'boss')
       : drops.filter((q) => q.kind === 'jade').sort((a, b) => dist(a, p) - dist(b, p))[0]
+  const { yaw } = run.w
   if (target) {
-    const [x, y] = view.project(target, 1)
-    if (x < 30 || x > w - 30 || y < 84 || y > h - 82) {
-      const [u, v] = view.project(p, 0.64)
-      const a = Math.atan2(y - v, x - u)
-      const r = clamp(Math.min(w, h) * 0.177, 69, 135)
+    const dx = target.x - p.x,
+      dz = target.z - p.z
+    const u = dx * Math.cos(yaw) + dz * Math.sin(yaw),
+      v = dz * Math.cos(yaw) - dx * Math.sin(yaw)
+    const dy = Math.round(target.y - p.y)
+    const color = open ? '#6dffde' : boss ? '#ff8c76' : '#ffdc79'
+    const [px, py] = view.project(target, 1.8)
+    if ((px < 30 || px > w - 30 || py < 80 || py > h * 0.84 || Math.abs(dy) > 3) && dist(p, target) > 2) {
+      const a = Math.atan2(v, u)
+      const r = clamp(Math.min(w, h) * 0.28, 75, 222)
       tip.save()
-      tip.translate(u + Math.cos(a) * r, v + Math.sin(a) * r)
-      tip.rotate(a)
-      tip.fillStyle = open ? '#5ffff0' : boss ? '#ff695b' : '#ffe273'
-      tip.strokeStyle = '#141727'
-      tip.lineWidth = 2
+      tip.translate(w / 2 + Math.cos(a) * r, h * 0.47 + Math.sin(a) * r * 0.8)
+      tip.shadowColor = '#06101b'
+      tip.shadowBlur = 4
+      tip.lineJoin = 'round'
+      tip.lineWidth = 3
+      tip.strokeStyle = '#16161e'
+      tip.fillStyle = color
       tip.beginPath()
-      tip.moveTo(11, 0)
-      tip.lineTo(-6, -8)
-      tip.lineTo(-3, 0)
-      tip.lineTo(-6, 8)
+      tip.moveTo(0, -7)
+      tip.lineTo(6, 0)
+      tip.lineTo(0, 7)
+      tip.lineTo(-6, 0)
       tip.closePath()
       tip.stroke()
       tip.fill()
+      const label =
+        Math.abs(dy) > 3 ? (dy > 0 ? '↑' : '↓') + Math.abs(dy) + 'm' : Math.ceil(dist(p, target)) + 'm'
+      tip.font = 'bold 12px system-ui'
+      tip.textAlign = 'center'
+      tip.strokeText(label, 0, 21)
+      tip.fillText(label, 0, 21)
       tip.restore()
     }
+  }
+  if (view.close || held.dig || pressed.KeyF || pressed.KeyX || bore) {
+    const aim = run.aim(pressed.KeyX ? 'up' : 'dig', bore?.tilt)
+    const [x, y] = aim
+      ? view.project({ x: aim.x + 0.5, y: aim.y + 0.5, z: aim.z + 0.5 }, 0)
+      : [w / 2, h / 2]
+    tip.save()
+    tip.translate(x, y)
+    tip.beginPath()
+    tip.arc(0, 0, 7, 0, TAU)
+    tip.strokeStyle = '#16151d99'
+    tip.lineWidth = 4
+    tip.stroke()
+    tip.strokeStyle = aim ? '#ffd15e' : '#fff'
+    tip.lineWidth = 2
+    tip.stroke()
+    tip.restore()
   }
   for (const e of enemies) {
     if (dist(p, e) > 12 || e.kind === 'boss' || (e.hp === e.max && !e.elite)) continue
@@ -743,6 +830,7 @@ function updateHUD(dt) {
   ui('power', p.ki + ' / 100')
   ui('level', p.level)
   ui('gold', p.gold)
+  ui('altitude', (p.y >= 0 ? '標高 ' : '地下 ') + Math.round(Math.abs(p.y)) + ' m')
   $('hp').style.width = (100 * p.hp) / s.hp + '%'
   $('ki').style.width = p.ki + '%'
   $('xp').style.width = (100 * p.xp) / nextXP(p) + '%'
@@ -777,19 +865,30 @@ function activate(a) {
   else queued[a] = true
 }
 function controls(dt) {
-  const x =
-    input.x + Number(!!(pressed.KeyD || pressed.ArrowRight)) - Number(!!(pressed.KeyA || pressed.ArrowLeft))
-  const z =
-    input.z + Number(!!(pressed.KeyS || pressed.ArrowDown)) - Number(!!(pressed.KeyW || pressed.ArrowUp))
+  const x = input.x + Number(!!pressed.KeyD) - Number(!!pressed.KeyA)
+  const z = input.z + Number(!!pressed.KeyS) - Number(!!pressed.KeyW)
+  const w = run.w
+  w.yaw += (Number(!!pressed.ArrowRight) - Number(!!pressed.ArrowLeft)) * dt * 2.65
+  w.pitch = clamp(
+    w.pitch + (Number(!!pressed.ArrowDown) - Number(!!pressed.ArrowUp)) * dt * 1.9,
+    -1.43,
+    1.43,
+  )
   const r = Math.max(1, Math.hypot(x, z)),
-    c = Math.cos(yaw),
-    s = Math.sin(yaw)
+    c = Math.cos(w.yaw),
+    s = Math.sin(w.yaw)
   const a = {
-    x: (c * x + s * z) / r,
-    z: (c * z - s * x) / r,
+    x: (c * x - s * z) / r,
+    z: (s * x + c * z) / r,
     attack: held.attack || pressed.KeyJ || delayedAttack > 0,
+    down: held.down || pressed.KeyQ,
+    up: pressed.KeyX,
+    dig: held.dig || pressed.KeyF,
+    tilt: bore?.tilt,
     ...queued,
   }
+  w.diving = !!a.down
+  w.looking = !!(cameraDrag?.moved || pressed.ArrowDown || pressed.ArrowUp || bore)
   queued = {}
   if (a.attack && run.w.p.cd <= dt) delayedAttack = 0
   else delayedAttack -= dt
@@ -806,19 +905,52 @@ function stickMove(e) {
   input.x = x * v
   input.z = z * v
   $('stick').firstChild.style.transform = 'translate(' + x * k + 'px,' + z * k + 'px)'
-  if (d > 4) wake()
+  if (d > 4) {
+    origin.moved = true
+    wake()
+  }
+}
+function tapGround(e) {
+  const tile = view.pick(e.clientX, e.clientY)
+  if (tile) {
+    wake()
+    queued.target = tile
+  } else toast('掘りたい場所に近づこう', '#fff4ce', 900)
 }
 for (const el of [$('stick'), $('stage')]) {
   el.onpointerdown = (e) => {
-    if (state !== 'play' || stickID !== null) return
+    if (state !== 'play') return
     e.preventDefault()
     resumeAudio()
-    const b = $('stick').getBoundingClientRect(),
-      a = el === $('stick')
+    const a = el === $('stick')
+    if (
+      !a &&
+      !(
+        e.pointerType === 'touch' &&
+        e.clientX < innerWidth * 0.45 &&
+        e.clientY > innerHeight * 0.47 &&
+        stickID === null
+      )
+    ) {
+      if (cameraDrag) return
+      cameraDrag = {
+        id: e.pointerId,
+        x: e.clientX,
+        y: e.clientY,
+        yaw: run.w.yaw,
+        pitch: run.w.pitch,
+        moved: false,
+      }
+      el.setPointerCapture(e.pointerId)
+      return
+    }
+    if (stickID !== null) return
+    const b = $('stick').getBoundingClientRect()
     origin = {
       x: a ? b.x + b.width / 2 : e.clientX,
       y: a ? b.y + b.height / 2 : e.clientY,
       r: b.width * 0.34,
+      moved: a,
     }
     if (!a)
       Object.assign($('stick').style, {
@@ -830,34 +962,63 @@ for (const el of [$('stick'), $('stage')]) {
     el.setPointerCapture(stickID)
     stickMove(e)
   }
-  el.onpointermove = stickMove
+  el.onpointermove = (e) => {
+    if (cameraDrag?.id === e.pointerId) {
+      const a = cameraDrag,
+        dx = e.clientX - a.x,
+        dy = e.clientY - a.y
+      if (!a.moved && Math.hypot(dx, dy) < 5) return
+      a.moved = true
+      const f = e.pointerType === 'touch' ? 0.009 : 0.006
+      run.w.yaw = a.yaw + dx * f
+      run.w.pitch = clamp(a.pitch + dy * f, -1.43, 1.43)
+      wake()
+    } else stickMove(e)
+  }
   el.onpointerup =
     el.onlostpointercapture =
     el.onpointercancel =
       (e) => {
+        if (cameraDrag?.id === e.pointerId) {
+          if (!cameraDrag.moved && e.type === 'pointerup') tapGround(e)
+          cameraDrag = null
+        }
         if (stickID !== e.pointerId) return
+        if (!origin.moved && e.type === 'pointerup') tapGround(e)
         stickID = null
         input.x = input.z = 0
         $('stick').removeAttribute('style')
         $('stick').firstChild.removeAttribute('style')
       }
 }
-for (const a of ['attack', 'spell', 'dash']) {
+for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down']) {
   const el = $(a)
   el.onpointerdown = (e) => {
-    if (state !== 'play') return
+    if (state !== 'play' || held[a]) return
     e.preventDefault()
     resumeAudio()
     el.setPointerCapture(e.pointerId)
     held[a] = true
+    if (a === 'dig')
+      bore = { x: e.clientX, y: e.clientY, start: run.w.pitch, tilt: run.w.pitch, yaw: run.w.yaw }
     activate(a)
     el.classList.add('pressed')
+  }
+  el.onpointermove = (e) => {
+    if (!bore || a !== 'dig' || !el.hasPointerCapture(e.pointerId)) return
+    const dy = e.clientY - bore.y
+    if (Math.abs(dy) > 5 || Math.abs(e.clientX - bore.x) > 6) {
+      bore.tilt = clamp(bore.start + dy * 0.018, -Math.PI / 2, Math.PI / 2)
+      run.w.pitch = clamp(bore.tilt, -1.43, 1.43)
+      run.w.yaw = bore.yaw + (e.clientX - bore.x) * 0.01
+    }
   }
   el.onpointerup =
     el.onlostpointercapture =
     el.onpointercancel =
       () => {
         held[a] = false
+        if (a === 'dig') bore = null
         el.classList.remove('pressed')
       }
   el.onclick = (e) => {
@@ -884,6 +1045,10 @@ addEventListener('keydown', (e) => {
   if (state !== 'play') return
   if (
     ![
+      'KeyF',
+      'KeyQ',
+      'KeyX',
+      'KeyR',
       'KeyW',
       'KeyA',
       'KeyS',
@@ -904,6 +1069,12 @@ addEventListener('keydown', (e) => {
     return
   e.preventDefault()
   if (e.repeat) return
+  if (k === 'KeyR') {
+    clearInput()
+    run.surface()
+    save()
+    return
+  }
   if (k === 'KeyE') {
     inventory()
     return
@@ -921,12 +1092,12 @@ addEventListener('keydown', (e) => {
   wake()
   if (actionKeys[k]) {
     activate(actionKeys[k])
-    $(actionKeys[k]).classList.add('pressed')
+    $(actionKeys[k])?.classList.add('pressed')
   }
 })
 addEventListener('keyup', (e) => {
   pressed[e.code] = false
-  if (actionKeys[e.code]) $(actionKeys[e.code]).classList.remove('pressed')
+  if (actionKeys[e.code]) $(actionKeys[e.code])?.classList.remove('pressed')
 })
 document.addEventListener('contextmenu', (e) => e.preventDefault())
 document.addEventListener('visibilitychange', () => {

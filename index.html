@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#050f18">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="description" content="地中を切り拓き、妖の群れを斬り、伝説の装備を掘り当てろ。指先で遊べる3D忍者ハック＆スラッシュ。">
-<title>影掘り | KAGEHORI</title>
+<meta name="description" content="二段跳びで浮島を渡り、足元から地下洞窟へ。好きな場所に穴を掘れる3D忍者プラットフォーマー。">
+<title>影掘り | KAGEHORI 3D</title>
 <link rel="icon" href="./assets/mark.svg">
-<link rel="stylesheet" href="./style.css">
+<link rel="stylesheet" href="./style.css?v=3">
 </head>
 <body>
 <canvas id="stage" aria-label="影掘り 3Dゲーム画面"></canvas>
@@ -18,7 +18,7 @@
  <div id="brand">
   <h1 aria-label="影掘り"><span>影</span><span>掘</span><span>り</span><i>忍</i></h1>
   <div class="latin">KAGEHORI</div>
-  <button id="start" class="paint"><b data-icon="star"></b><span>潜入開始</span><b data-icon="star"></b></button>
+  <button id="start" class="paint"><b data-icon="star"></b><span>空島へ跳ぶ</span><b data-icon="star"></b></button>
   <button id="guide" class="sub"><b data-icon="book"></b>遊び方</button>
   <small id="record"></small>
  </div>
@@ -38,9 +38,13 @@
  <div id="quest"><div id="floor"></div><div id="goal"></div><div id="bossbar" hidden><i></i></div></div>
  <nav class="right"><button id="bag" class="disk" data-icon="bag" aria-label="装備"></button><button class="disk" id="pause" data-icon="pause" aria-label="一時停止"></button></nav>
  <button id="map" aria-label="地図を拡大"><canvas height="256" width="256"></canvas></button>
+ <div id="altitude"></div>
  <canvas id="tips"></canvas>
  <div id="stick"><div></div></div>
  <div id="controls">
+   <button id="jump" aria-label="跳ぶ" title="空中でもう一度で二段跳び"><b data-icon="jump"></b><span>跳ぶ</span><kbd>Space</kbd></button>
+   <button id="dig" aria-label="掘る" title="長押しで前方を掘る・上下ドラッグで角度調整"><b data-icon="pick"></b><span>掘る</span><kbd>F</kbd></button>
+   <button id="down" aria-label="真下を掘る" title="足元を掘る"><b data-icon="down"></b><span>真下</span><kbd>Q</kbd></button>
    <button id="dash" aria-label="影走り"><i></i><b data-icon="dash"></b><span>影走り</span><kbd>K</kbd><em></em></button>
    <button id="spell" aria-label="忍術"><i></i><b data-icon="spell"></b><span>忍術</span><kbd>L</kbd><em></em></button>
    <button id="attack" aria-label="斬撃"><b data-icon="slash"></b><span>斬撃</span><kbd>J</kbd></button>
@@ -50,5 +54,5 @@
 <div id="dialog" hidden><section role="dialog" aria-modal="true" aria-labelledby="heading" id="panel"></section></div>
 <noscript>影掘りを遊ぶには JavaScript を有効にしてください。</noscript>
 <script type="importmap">{"imports":{"three":"./assets/three.js"}}</script>
-<script type="module" src="./main.js?v=2"></script>
+<script type="module" src="./main.js?v=3"></script>
 </body></html>

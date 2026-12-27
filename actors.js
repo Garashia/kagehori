@@ -385,20 +385,29 @@ function ninja(rig) {
       [-1.055, 0.134, -0.293, 0.002],
     ])
   })
-  return (t, m, a) => {
-    const step = Math.sin(t * 15) * m,
+  return (t, m, a, air = 0) => {
+    const lift = Math.abs(air),
+      step = Math.sin(t * 15) * m * (1 - lift),
       slash = Math.sin(Math.PI * a)
-    body.position.y = Math.sin(t * 3.5) * 0.017 + 0.069 * Math.abs(step) - slash * 0.043
-    body.rotation.set(0.14 * m + 0.105 * slash, -0.11 * step + 0.74 * slash, -0.079 * step)
+    body.position.y = Math.sin(t * 3.5) * 0.017 + 0.069 * Math.abs(step) - slash * 0.043 + 0.044 * lift
+    body.rotation.set(
+      0.14 * m + 0.105 * slash - 0.22 * air,
+      -0.11 * step + 0.74 * slash + 0.22 * lift,
+      -0.079 * step - 0.079 * air,
+    )
     head.rotation.set(-0.49 - 0.12 * m, -0.21 * slash, -0.046 * Math.sin(t * 3.6))
-    legs[0].rotation.x = step * 0.89
-    legs[1].rotation.x = -step * 0.89
+    legs[0].rotation.x = step * 0.89 - 0.89 * lift - 0.27 * air
+    legs[1].rotation.x = -step * 0.89 + 0.96 * lift
     scarf.rotation.set(
-      0.27 * m + Math.sin(6.5 * t) * 0.173,
+      0.27 * m + Math.sin(6.5 * t) * 0.173 - 0.51 * air,
       Math.sin(t * 4.8) * 0.215,
       -0.084 * Math.cos(t * 5.2),
     )
-    sword.rotation.set(0.47 + 0.22 * m + 1.02 * slash, -0.4 * slash, -0.98 - 0.13 * step + 1.47 * slash)
+    sword.rotation.set(
+      0.47 + 0.22 * m + 1.02 * slash - 0.26 * air,
+      -0.4 * slash,
+      -0.98 - 0.13 * step + 1.47 * slash + 0.47 * air,
+    )
   }
 }
 
@@ -763,7 +772,7 @@ export function actor(kind) {
         : kind === 'mushroom'
           ? mushroom(rig)
           : ogre(rig, kind === 'boss')
-  root.userData.animate = (time, move = 0, attack = 0) => update(time, move, attack)
+  root.userData.animate = (time, move = 0, attack = 0, air = 0) => update(time, move, attack, air)
   update(0, 0, 0)
   return root
 }

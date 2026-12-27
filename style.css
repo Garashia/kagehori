@@ -1160,3 +1160,144 @@ h3 {
     display: none;
   }
 }
+
+/* Camera-relative platformer controls */
+.shade {
+  background:
+    linear-gradient(#03091685, transparent 23%, transparent 75%, #04091487),
+    radial-gradient(ellipse at center, transparent 50%, #040c1c20 82%, #040c1c70);
+}
+#altitude {
+  position: absolute;
+  top: calc(var(--top) + clamp(54px, 4.8vw, 74px) + var(--map) - 4px);
+  right: var(--right);
+  width: var(--map);
+  text-align: center;
+  letter-spacing: 0.06em;
+  font-size: clamp(11px, 1vw, 16px);
+  color: #fff3c4;
+  text-shadow: 0 1px 3px #020914;
+  background: linear-gradient(90deg, transparent, #07172bdb 24%, #07172bdb 76%, transparent);
+  padding: 3px 0;
+}
+#hud {
+  --unit: clamp(53px, min(10.2vh, 6.2vw), 80px);
+}
+#controls {
+  font-size: var(--unit);
+  width: 3.54em;
+  height: 2.62em;
+  right: calc(var(--right) + 0.1em);
+  bottom: calc(var(--bottom) + 0.08em);
+}
+#controls button {
+  width: 1.02em;
+  height: 1.02em;
+}
+#controls #jump {
+  right: 0;
+  bottom: 0.11em;
+  width: 1.18em;
+  height: 1.18em;
+  --tint: #197166;
+  --button: #a6ffe5;
+}
+#controls #dig {
+  right: 1.3em;
+  bottom: 0.02em;
+  width: 1.17em;
+  height: 1.17em;
+  --tint: #a25c17;
+  --button: #ffdd82;
+}
+#controls #down {
+  right: 2.59em;
+  bottom: 0.04em;
+  --tint: #725321;
+  --button: #ffda87;
+}
+#controls #attack {
+  right: 0.02em;
+  bottom: 1.42em;
+  width: 1.13em;
+  height: 1.13em;
+}
+#controls #spell {
+  right: 1.28em;
+  top: auto;
+  bottom: 1.33em;
+}
+#controls #dash {
+  left: auto;
+  right: 2.46em;
+  bottom: 1.2em;
+}
+#controls span {
+  font-size: max(10px, 0.18em);
+}
+#controls #dig span,
+#controls #jump span,
+#controls #attack span {
+  font-size: max(11px, 0.211em);
+}
+#controls kbd {
+  font-size: clamp(10px, 0.16em, 14px);
+}
+#stage {
+  cursor: crosshair;
+}
+#stage:active {
+  cursor: grabbing;
+}
+#toast {
+  pointer-events: none;
+}
+@media (max-width: 1000px) and (min-width: 651px) {
+  #hud {
+    --unit: clamp(50px, min(11vh, 6.5vw), 62px);
+  }
+  #hint {
+    bottom: calc(var(--bottom) + var(--unit) * 0.15);
+    font-size: 10px;
+  }
+}
+@media (max-width: 650px) {
+  #hud {
+    --unit: clamp(44px, 13.6vw, 69px);
+  }
+  #controls {
+    right: var(--right);
+    bottom: calc(var(--bottom) + 0.33em);
+  }
+  #altitude {
+    top: calc(var(--top) + 48px + var(--map));
+  }
+  #hint {
+    bottom: calc(var(--bottom) + var(--unit) * 3.35);
+    font-size: clamp(10px, 3.03vw, 13px);
+  }
+  #toast {
+    bottom: calc(var(--bottom) + var(--unit) * 4.08);
+  }
+}
+@media (max-height: 500px) and (min-aspect-ratio: 6/5) {
+  #hud {
+    --unit: clamp(42px, 12.75vh, 60px);
+    --map: clamp(56px, 15.5vh, 76px);
+  }
+  #altitude {
+    top: calc(var(--top) + 46px + var(--map));
+    font-size: 10px;
+  }
+  #controls {
+    bottom: var(--bottom);
+  }
+  #hint {
+    bottom: 6px;
+    font-size: 10px;
+  }
+  #toast {
+    bottom: 15%;
+    font-size: 11px;
+  }
+}

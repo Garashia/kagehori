@@ -1,5 +1,8 @@
 // A little set of monochrome emblems for the HUD.
 const paths = {
+  jump: '<path fill="currentColor" stroke="none" d="M5 27 24 4l19 23-14-6-5 21-5-21z"/><path d="M10 32l-3 8m9-9-1 5m23-4 3 8m-9-9 1 5"/>',
+  down: '<path d="M24 4v26m-9-10 9 10 9-10M4 29h7l8 12h10l8-12h7M7 16l2 4m32-4-2 4"/>',
+
   star: '<path fill="currentColor" fill-rule="evenodd" stroke="none" d="M33 1Q30 19 18 19L5 16Q19 25 19 34L16 44Q25 30 34 30L46 33Q31 22 31 15ZM24 20a4 4 0 1 0 .01 0"/>',
   sound:
     '<path d="M6 18h8l10-8v28l-10-8H6Z" fill="currentColor"/><path d="M30 16q8 8 0 16M35 10q14 14 0 28"/>',

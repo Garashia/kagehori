@@ -2,16 +2,11 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  N,
-  R,
   Run,
   create,
   floor,
   zone,
   zones,
-  idx,
-  loc,
-  dist,
   roll,
   stats,
   value,
@@ -22,9 +17,10 @@ import {
   arts,
 } from './core.js'
 
+import { idx, BOTTOM } from './world.js'
+
 const dt = 1 / 60
 const still = { x: 0, z: 0 }
-const cell = (q) => idx(q.x, q.z)
 const load = (world) => new Run(world, () => {})
 const snapshot = (world) => JSON.parse(JSON.stringify(world))
 
@@ -41,7 +37,6 @@ function arena(depth = 1) {
   const w = floor(create(42).p, depth, 201)
   w.enemies = []
   w.drops = []
-  w.tiles = w.tiles.map((tile) => (tile === 5 ? 5 : 0))
   return load(w)
 }
 
@@ -59,119 +54,173 @@ function claimChoice(r) {
   }
 }
 
-test('tile coordinates round trip and every biome recurs', () => {
-  for (let i = 0; i < N * N; i++) assert.equal(cell(loc(i)), i)
+// A local test fixture on the flat entry cliff. Synthetic blocks are confined
+// to combat and aim tests. Persistence tests always use real generated voxels.
+function put(r, x, y, z, block = 1) {
+  r.land.blocks[idx(x, y, z)] = block
+}
+function approach(r, x, z, jump = false, attack = false) {
+  const { p } = r.w
+  for (let i = 0; i < 90; i++) {
+    const dx = x - p.x,
+      dz = z - p.z,
+      gain = Math.min(2, 1 / Math.hypot(dx, dz))
+    const result = r.step(dt, {
+      x: dx * gain,
+      z: dz * gain,
+      jump: jump && (i === 0 || i === 20),
+      attack,
+    })
+    if (result === 'choice') claimChoice(r)
+    if (result === 'descend' || result === 'dead') return result
+  }
+  assert.ok(Math.hypot(p.x - x, p.z - z) < 0.08 && p.grounded)
+}
+
+test('biomes repeat, depth scales enemies and switching islands keeps equipment', () => {
+  const p = create(5).p
+  p.gold = 123
+  p.equip[0].plus = 2
   for (let d = 1; d <= 3 * zones.length; d++) {
     assert.equal(zone(d), zone(d + 3 * zones.length))
     assert.ok(zones[zone(d)])
   }
-})
-
-test('seeded floors have closed rims, clear distinct spawns and reachable goals', () => {
-  const p = create(5).p
-  const maps = new Set()
-  for (const d of [1, 2, 3, 4, 8, 12, 13, 39, 100, 999, 10000]) {
-    for (let n = 0; n < 20; n++) {
-      const seed = Math.imul(n, 0x9e3779b9) >>> 0
-      const w = floor(p, d, seed)
-      assert.equal(w.tiles.length, N * N)
-      assert.equal(w.boss, d % 3 === 0)
-      assert.equal(w.open, false)
-      assert.equal(w.enemies.filter((e) => e.kind === 'boss').length, +w.boss)
-      assert.equal(w.drops.filter((e) => e.kind === 'jade').length, w.boss ? 0 : 4)
-      assert.ok(w.drops.some((e) => e.kind === 'chest'))
-      assert.ok(w.drops.some((e) => e.kind === 'potion'))
-      const objects = [w.gate, p, ...w.enemies, ...w.drops]
-      assert.equal(new Set(objects.map(cell)).size, objects.length)
-      for (const q of objects) assert.equal(w.tiles[cell(q)], 0)
-      // All interior cells are walkable or diggable, including cells in sealed rooms.
-      w.tiles.forEach((v, i) => {
-        const { x, z } = loc(i)
-        assert.equal(v === 5, Math.max(Math.abs(x), Math.abs(z)) === R * 2)
-        assert.ok(Number.isInteger(v) && v >= 0 && v <= 5)
-      })
-      if (d === 1) maps.add(w.tiles.join(''))
-      if (n === 7) assert.deepEqual(w, floor(structuredClone(p), d, seed))
-    }
+  let maxHp = 0
+  for (const d of [1, 2, 3, 4, 12, 13, 39, 100, 999, 10000]) {
+    const w = floor(p, d, 20)
+    assert.equal(w.p, p)
+    assert.equal(w.p.gold, 123)
+    assert.equal(w.p.equip[0].plus, 2)
+    assert.equal(w.boss, d % 3 === 0)
+    assert.equal(w.enemies.filter((e) => e.kind === 'boss').length, +w.boss)
+    const oni = w.enemies.find((e) => e.kind === 'oni' && !e.elite)
+    assert.ok(Number.isFinite(oni.hp) && oni.hp > maxHp)
+    maxHp = oni.hp
+    assert.deepEqual(w.removed, [])
+    assert.ok(w.drops.some((q) => q.kind === 'potion'))
+    assert.ok(w.drops.some((q) => q.kind === 'chest'))
   }
-  assert.equal(maps.size, 20)
 })
 
-test('holding movement digs a corridor and stops at the map edge', () => {
+test('looking around changes digging direction and a horizontal tunnel keeps its floor', () => {
   const r = arena(),
-    { p, tiles } = r.w
+    { p } = r.w
   p.ki = 0
-  for (let k = 1; k < R; k++) tiles[idx(k * 2, 0)] = 1
-  for (let i = 0; i < 300; i++) r.step(dt, { x: 1, z: 0 })
-  assert.equal(p.dug, R - 1)
-  assert.ok(p.ki > 0)
-  assert.equal(cell(p), idx(2 * (R - 1), 0))
-  assert.equal(tiles[idx(R * 2, 0)], 5)
-  r.step(dt, { x: 1, z: 0, dash: true })
-  for (let i = 0; i < 30; i++) r.step(dt, still)
-  assert.equal(cell(p), idx(2 * (R - 1), 0))
-})
-
-test('a chain reaction mines gold and crystals only once and resets pathfinding', () => {
-  const r = arena(),
-    { p, tiles } = r.w
-  p.hp -= 25
-  p.ki = 0
-  for (let z = -R + 1; z < R; z++) tiles[idx(2, 2 * z)] = 1
-  tiles[idx(2, 0)] = 4
-  tiles[idx(4, 0)] = 4
-  tiles[idx(6, 0)] = 2
-  tiles[idx(4, 2)] = 3
-  r.updateFlow()
-  assert.equal(r.flow[idx(8, 0)], 999)
-  r.dig(idx(2, 0))
-  assert.equal(r.pathTimer, 0)
-  assert.equal(p.gold, 10)
-  assert.equal(p.hp, 80)
-  assert.ok(p.ki > 0 && p.ki <= 100)
+  const floor = r.land.get(0, 2, 10)
+  for (const y of [3, 4]) for (const x of [-1, 0, 1]) for (const z of [9, 10]) put(r, x, y, z)
+  put(r, 3, 3, 12)
+  put(r, 0, 6, 12)
+  r.w.yaw = Math.PI / 2
+  assert.equal(r.aim('dig', 0).x, 3)
+  r.w.yaw = 0
+  const q = r.aim('dig', 0)
+  assert.ok(q.flat && q.z === 10)
+  r.step(dt, { ...still, dig: true, tilt: 0 })
+  for (const z of [9, 10]) for (const y of [3, 4]) assert.equal(r.land.get(0, y, z), 0)
+  assert.equal(r.land.get(0, 2, 10), floor)
+  assert.ok(p.grounded && p.ki > 0 && p.dug > 0)
+  assert.equal(r.aim('up').y, 6)
+  assert.ok(r.drill('up'))
+  assert.equal(r.land.get(0, 6, 12), 0)
   const before = p.dug
-  r.dig(idx(6, 0))
-  assert.equal(p.gold, 10)
+  assert.equal(r.drill('dig', 0, { x: 0, y: 2, z: -4 }), false)
   assert.equal(p.dug, before)
-  r.step(dt, still)
-  assert.equal(r.flow[idx(8, 0)], 4)
+  assert.ok(r.drill('dig', 0, { x: 3, y: 3, z: 12 }))
+  assert.equal(r.land.get(3, 3, 12), 0)
 })
 
-test('walk to three jades, choose an art and leave without the fourth', (t) => {
+test('ore chain reacts once per block, heals and rewards gold without repeated blast damage', () => {
+  const r = arena(),
+    { p } = r.w
+  p.hp = 75
+  p.ki = 0
+  const foe = { kind: 'oni', x: 0.5, y: 7, z: 10.5, hp: 999 }
+  r.w.enemies = [foe]
+  for (const [z, k] of [
+    [11, 4],
+    [9, 4],
+    [8, 3],
+    [7, 2],
+  ])
+    put(r, 0, 7, z, k)
+  const q = { x: 0, y: 7, z: 11 }
+  assert.equal(r.carve(q, 0.5), 4)
+  assert.equal(foe.hp, 999 - r.s.atk * 3)
+  assert.equal(p.gold, 2)
+  assert.equal(p.hp, 77)
+  assert.ok(p.ki > 0)
+  assert.equal(r.carve(q, 0.5), 0)
+  assert.equal(p.dug, 4)
+  assert.equal(p.gold, 2)
+})
+
+test('mining straight down works with zero energy and allows staying or continuing deeper', () => {
+  const r = arena(),
+    { p } = r.w
+  p.ki = 0
+  let result
+  for (let i = 0; i < 550 && !result; i++) result = r.step(dt, { ...still, down: true })
+  assert.equal(result, 'descend')
+  assert.ok(r.w.through && p.y < BOTTOM && p.dug > 0)
+  assert.equal(r.w.removed.length, p.dug)
+  const saved = snapshot(r.w)
+  const stay = load(snapshot(saved))
+  stay.surface()
+  assert.ok(!stay.w.through && !stay.w.p.mineExit)
+  assert.equal(stay.step(dt, still), undefined)
+  assert.ok(stay.w.p.grounded && stay.w.p.y >= 0)
+  assert.deepEqual(stay.w.removed, saved.removed)
+  const next = load(floor(saved.p, saved.d + 1, 567))
+  assert.equal(next.w.d, 2)
+  assert.equal(next.w.p.dug, p.dug)
+  assert.equal(next.w.p.gold, p.gold)
+  assert.ok(!next.w.p.mineExit && !next.w.through)
+  assert.deepEqual(next.w.removed, [])
+  assert.equal(next.step(dt, still), undefined)
+  assert.ok(next.w.p.grounded)
+})
+
+test('falling off an island returns the player to supported ground', () => {
+  const r = arena(),
+    { p } = r.w
+  Object.assign(p, { x: 29, z: 0, y: 1, vy: -12 })
+  for (let i = 0; i < 120; i++) assert.equal(r.step(dt, still), undefined)
+  assert.ok(p.grounded && p.y >= 0)
+  assert.ok(r.land.get(p.x, p.y - 1, p.z))
+})
+
+test('mine a cave jade, jump to both surface jades, choose an art and exit via the shrine', (t) => {
   deterministic(t)
-  for (const seed of [0, 1, 5371, 0xffffffff]) {
-    const r = load(create(seed)),
-      { p, gate, drops } = r.w
-    r.w.enemies = []
-    const go = (goal) => {
-      let result
-      for (let i = 0; i < 900; i++) {
-        const distance = dist(p, goal)
-        if (distance < 1.1) return result
-        result = r.step(dt, { x: (goal.x - p.x) / distance, z: (goal.z - p.z) / distance })
-        if (result === 'choice') claimChoice(r)
-        if (result === 'descend') return result
-      }
-      assert.fail('Goal unreachable for seed ' + seed)
-    }
-    assert.equal(go(gate), undefined)
-    for (let i = 1; i <= 3; i++) {
-      const nearest = drops.filter((q) => q.kind === 'jade').sort((a, b) => dist(p, a) - dist(p, b))[0]
-      go(nearest)
-      assert.equal(r.w.jade, i)
-      assert.equal(r.w.open, i === 3)
-    }
-    assert.ok(p.level > 1)
+  for (const seed of [0, 1, 0xffffffff]) {
+    const w = create(seed),
+      r = load(w),
+      { p } = w
+    w.enemies = []
+    for (let j = 0; j < 180 && !w.jade; j++) r.step(dt, { ...still, down: p.y > -2 })
+    assert.ok(p.y < 0 && p.dug > 0 && w.jade === 1 && !w.open)
+    r.surface()
+    approach(r, 0.5, 9.75)
+    approach(r, -0.5, 6.5, true)
+    approach(r, -4.5, 2.5, true)
+    approach(r, -6.5, -1.5, true)
+    assert.equal(w.jade, 2)
+    assert.ok(!w.open)
+    approach(r, -4.5, 2.5, true)
+    approach(r, -0.5, 6.5, true)
+    approach(r, 2.5, 2.5, true)
+    assert.equal(w.jade, 3)
+    assert.ok(w.open && p.level > 1)
     assert.equal(
       p.arts.reduce((a, b) => a + b),
       p.level - 1,
     )
-    assert.equal(go(gate), 'descend')
-    const next = floor(p, 2, seed)
-    assert.equal(next.jade, 0)
-    assert.equal(next.open, false)
-    assert.equal(next.p, p)
-    assert.equal(dist(p, still), 0)
+    assert.ok([...p.bag, ...p.equip].some((item) => item?.grade === 3))
+    approach(r, 0.5, -2.5, true)
+    assert.equal(approach(r, w.gate.x, w.gate.z), 'descend')
+    assert.ok(!w.through)
+    r.surface()
+    assert.equal(r.step(dt, still), undefined)
+    assert.ok(w.open && w.jade === 3)
   }
 })
 
@@ -243,6 +292,7 @@ test('later boss patterns differ, and delayed volleys survive serialization', ()
     const w = floor(create(23).p, d, 30)
     const boss = w.enemies.find((e) => e.kind === 'boss')
     w.enemies = [boss]
+    Object.assign(w.p, { x: 0.5, y: 4, z: -4.5 })
     boss.wind = dt * 0.5
     boss.radius = 3.95
     const r = load(w)
@@ -265,8 +315,13 @@ test('elite mushrooms use triple shots from floor four, bosses resist spell inte
   for (const d of [3, 6]) {
     const w = floor(create(0).p, d, 44)
     const boss = w.enemies.find((e) => e.kind === 'boss')
-    const mushroom = { ...create(0).enemies.find((e) => e.kind === 'mushroom'), elite: true, wind: dt / 2 }
+    const mushroom = {
+      ...create(0).enemies.find((e) => e.kind === 'mushroom'),
+      elite: true,
+      wind: dt / 2,
+    }
     w.enemies = [boss]
+    Object.assign(w.p, { x: 0.5, y: 4, z: -4.5 })
     const r = load(w)
     r.foe(mushroom, dt)
     assert.equal(w.shots.length, d === 3 ? 1 : 3)
@@ -281,7 +336,7 @@ test('elite mushrooms use triple shots from floor four, bosses resist spell inte
 test('potion remains when healthy, invulnerability blocks repeated damage, death is reported', () => {
   const r = arena(),
     p = r.w.p
-  r.w.drops.push({ kind: 'potion', ...still })
+  r.w.drops.push({ kind: 'potion', x: p.x, y: p.y, z: p.z })
   r.step(dt, still)
   assert.equal(r.w.drops.length, 1)
   p.inv = 0
@@ -301,9 +356,9 @@ test('dash deals one hit per target, has a cooldown, and spell consumes energy',
   deterministic(t)
   const r = arena(),
     p = r.w.p
-  const e = { ...create(1).enemies[0], x: 2, z: 0, hp: 999, max: 999, stun: 5 }
+  const e = { ...create(1).enemies[0], x: 2.5, y: p.y, z: p.z, hp: 999, max: 999, stun: 5 }
   r.w.enemies.push(e)
-  for (let i = 0; i < 30; i++) r.step(dt, { x: 1, z: 0, dash: true })
+  for (let i = 0; i < 20; i++) r.step(dt, { x: 1, z: 0, dash: true })
   assert.equal(e.hp, 999 - Math.round(r.s.atk * 1.6))
   assert.ok(p.cool > 0 && p.dash === 0)
   const hp = e.hp
@@ -316,17 +371,47 @@ test('dash deals one hit per target, has a cooldown, and spell consumes energy',
   assert.equal(e.hp, after)
 })
 
+test('boss holds the shrine side of the ravine while the player jumps across either route', (t) => {
+  deterministic(t)
+  for (const seed of [13, 14]) {
+    const w = floor(create(seed).p, 3, seed)
+    const boss = w.enemies.find((e) => e.kind === 'boss')
+    w.enemies = [boss]
+    w.p.equip[0].power = 74
+    const r = load(w),
+      m = w.land.mirror
+    approach(r, 0.5, 9.75)
+    approach(r, 0.5 - m, 6.5, true)
+    approach(r, 0.5 + 2 * m, 2.5, true)
+    assert.ok(boss.y >= 3 && boss.z < 0)
+    approach(r, 0.5, -2.5, true, true)
+    assert.equal(approach(r, w.gate.x, w.gate.z, false, true), 'descend')
+    assert.equal(w.p.kills, 1)
+  }
+})
+
+test('boss falls when the player excavates the footing under the shrine', () => {
+  const w = floor(create(13).p, 3, 13)
+  const boss = w.enemies.find((e) => e.kind === 'boss')
+  const r = load(w)
+  const start = boss.y
+  r.carve({ x: Math.floor(boss.x), y: start - 1, z: Math.floor(boss.z) }, 2.5)
+  for (let i = 0; i < 30; i++) r.foe(boss, dt)
+  assert.ok(boss.y < start - 1)
+})
+
 test('boss fight opens gate, awards legendary gear and can end in descent', (t) => {
   deterministic(t)
   const w = floor(create(1).p, 3, 13)
   w.enemies = w.enemies.filter((e) => e.kind === 'boss')
   const r = load(w),
     p = w.p
-  p.equip[0].power = 110
+  Object.assign(p, { x: 0.5, y: 4, z: -4.5 })
+  p.equip[0].power = 74
   r.refresh()
   let spin = false
   for (let i = 0; i < 240 && !w.open; i++) {
-    const result = r.step(dt, { x: 0, z: p.z > -3.5 ? -1 : 0, attack: true })
+    const result = r.step(dt, { ...still, attack: true })
     spin ||= p.combo === 3
     if (result === 'choice') claimChoice(r)
   }
@@ -334,26 +419,26 @@ test('boss fight opens gate, awards legendary gear and can end in descent', (t) 
   assert.equal(w.open, true)
   assert.equal(p.kills, 1)
   assert.ok([...p.equip, ...p.bag].some((i) => i?.grade === 3))
-  let result
-  for (let i = 0; i < 120 && result !== 'descend'; i++) result = r.step(dt, { x: 0, z: -1 })
-  assert.equal(result, 'descend')
+  assert.equal(r.step(dt, still), 'descend')
 })
 
-test('a serialized world restores pending choices, shots, loot, timers and mined tiles', (t) => {
+test('a save restores pending choices, shots, cooldowns, inventory, camera and excavated volumes', (t) => {
   deterministic(t)
   const r = arena(),
     p = r.w.p
-  r.w.tiles[idx(2, 0)] = 2
-  r.step(dt, { x: 1, z: 0, dash: true })
-  r.step(dt, still)
-  r.dig(idx(2, 0))
+  r.step(dt, { ...still, down: true })
+  r.w.yaw = 1.5
+  r.w.pitch = -0.37
   r.shoot(p, 0, true, 27)
   r.loot(3)
   r.level(nextXP(p) + 5)
   const saved = snapshot(r.w)
+  assert.ok(saved.removed.length > 0 && saved.shots.length > 0 && saved.p.dig > 0)
+  assert.ok(!('land' in saved) && !('decor' in saved))
   const restored = load(snapshot(saved))
   assert.deepEqual(restored.s, r.s)
   assert.deepEqual(restored.w, saved)
+  assert.deepEqual(restored.land.blocks, r.land.blocks)
   for (const sim of [r, restored]) {
     assert.equal(sim.step(dt, still), 'choice')
     claimChoice(sim)
@@ -362,10 +447,10 @@ test('a serialized world restores pending choices, shots, loot, timers and mined
   assert.deepEqual(snapshot(r.w), snapshot(restored.w))
 })
 
-test('an enemy telegraphs its strike, and a wall stops an incoming projectile', () => {
+test('an enemy telegraphs its strike, and a wall stops an incoming projectile until excavated', () => {
   const r = arena(),
-    { p, tiles } = r.w
-  const foe = { ...create(42).enemies.find((e) => e.kind === 'oni'), x: 1.5, z: 0, cd: 0 }
+    { p } = r.w
+  const foe = { ...create(42).enemies.find((e) => e.kind === 'oni'), x: p.x + 1, y: p.y, z: p.z, cd: 0 }
   r.w.enemies.push(foe)
   p.inv = 0
   r.step(dt, still)
@@ -375,16 +460,33 @@ test('an enemy telegraphs its strike, and a wall stops an incoming projectile', 
   assert.ok(p.hp < 100)
   r.w.enemies = []
   const hp = p.hp
-  const shooter = { x: 0, z: -4 }
-  tiles[idx(0, -2)] = 1
+  const shooter = { x: p.x, y: p.y, z: p.z - 3 }
+  put(r, 0, 3, 11)
   r.shoot(shooter, 0, false, 10)
   for (let i = 0; i < 60; i++) r.step(dt, still)
   assert.equal(r.w.shots.length, 0)
   assert.equal(p.hp, hp)
-  r.dig(idx(0, -2))
+  r.drill('dig', 0)
   r.shoot(shooter, 0, false, 10)
   for (let i = 0; i < 60; i++) r.step(dt, still)
   assert.ok(p.hp < hp)
+})
+
+test('melee cannot strike through solid terrain or across a large vertical gap', () => {
+  const r = arena(),
+    p = r.w.p
+  const foe = { x: p.x, y: p.y, z: p.z - 2, kind: 'oni', hp: 999 }
+  r.w.enemies = [foe]
+  put(r, 0, 3, 11)
+  r.slash()
+  assert.equal(foe.hp, 999)
+  r.drill('dig', 0)
+  foe.y = p.y + 6
+  r.slash()
+  assert.equal(foe.hp, 999)
+  foe.y = p.y
+  r.slash()
+  assert.ok(foe.hp < 999)
 })
 
 test('mixed controls and frame rates preserve game state bounds', (t) => {
@@ -405,11 +507,14 @@ test('mixed controls and frame rates preserve game state bounds', (t) => {
         attack: frame % 7 !== 0,
         dash: frame % 70 === 0,
         spell: frame % 77 === 0,
+        jump: frame % 43 === 0,
+        dig: frame % 32 === 0,
+        down: frame % 127 === 0,
       })
       assert.ok(p.hp >= 0 && p.hp <= r.s.hp)
       assert.ok(p.ki >= 0 && p.ki <= 100)
-      assert.equal(w.tiles[cell(p)], 0)
-      assert.ok(w.enemies.every((e) => e.hp > 0 && e.hp <= e.max && w.tiles[cell(e)] !== 5))
+      assert.ok([p, ...w.enemies, ...w.shots, ...w.drops].every((q) => Number.isFinite(q.x + q.y + q.z)))
+      assert.ok(w.enemies.every((e) => e.hp > 0 && e.hp <= e.max))
       assert.ok(w.shots.every((q) => Number.isFinite(q.x) && Number.isFinite(q.z) && q.life > 0))
       if (outcome === 'choice') claimChoice(r)
       if (outcome === 'dead' || outcome === 'descend') break
@@ -417,42 +522,54 @@ test('mixed controls and frame rates preserve game state bounds', (t) => {
   }
 })
 
-test('fresh character can finish a complete three-floor cycle using movement and combat', (t) => {
+test('fresh ninja clears two islands by mining, fights the third island boss and keeps the reward', (t) => {
   deterministic(t)
-  let w = create(48)
-  const p = w.p
-  for (let d = 1; d <= 3; d++) {
-    const r = load(w)
+  let r = load(create(1))
+  const { p } = r.w
+  for (let d = 1; d <= 2; d++) {
     let outcome
-    for (let frame = 0; frame < 2400; frame++) {
-      const nearest = (a, b) => dist(p, a) - dist(p, b)
-      const boss = w.enemies.find((e) => e.kind === 'boss')
-      const target = w.open ? w.gate : boss || w.drops.filter((q) => q.kind === 'jade').sort(nearest)[0]
-      const distance = dist(p, target)
-      const direction = target !== boss ? 1 : boss.wind > 0 && distance < 4.2 ? -1 : distance < 1.9 ? 0 : 1
-      outcome = r.step(1 / 30, {
-        x: (direction * (target.x - p.x)) / (distance || 1),
-        z: (direction * (target.z - p.z)) / (distance || 1),
-        attack: true,
-        spell: w.enemies.some((e) => dist(p, e) < 3.5),
-      })
-      assert.notEqual(outcome, 'dead')
-      if (outcome === 'descend') break
+    for (let i = 0; i < 500; i++) {
+      outcome = r.step(dt, { ...still, down: true, attack: true })
       if (outcome === 'choice') claimChoice(r)
-      for (let i = 0; i < p.bag.length; i++) {
-        const slot = p.bag[i].slot
-        if (value(p.bag[i]) > value(p.equip[slot])) {
-          const old = p.equip[slot]
-          p.equip[slot] = p.bag[i]
-          p.bag[i] = old
-          r.refresh()
-        }
-      }
+      if (outcome === 'descend' || outcome === 'dead') break
     }
-    assert.equal(outcome, 'descend', 'did not finish floor ' + d)
-    w = floor(p, d + 1, (d + 1) * 48)
+    assert.equal(outcome, 'descend')
+    p.hp = Math.min(r.s.hp, p.hp + Math.ceil(r.s.hp * 0.28))
+    r = load(floor(p, d + 1, d + 1))
   }
-  assert.ok(p.level > 1 && p.dug > 0 && p.kills > 0)
-  assert.ok([...p.equip, ...p.bag].some((item) => item?.grade === 3))
-  assert.equal(zone(w.d), 1)
+  const { mirror } = r.land
+  approach(r, 0.5, 9.75, false, true)
+  approach(r, 0.5 - mirror, 6.5, true, true)
+  approach(r, 0.5 + 2 * mirror, 2.5, true, true)
+  approach(r, 0.5, -2.5, true, true)
+  for (let i = 0; i < 630 && !r.w.open; i++) {
+    const result = r.step(dt, { ...still, attack: true })
+    assert.notEqual(result, 'dead')
+    if (result === 'choice') claimChoice(r)
+  }
+  assert.ok(r.w.open && !r.w.through)
+  assert.equal(approach(r, r.w.gate.x, r.w.gate.z, false, true), 'descend')
+  const next = floor(p, 4, 4)
+  assert.ok(next.p.kills && next.p.dug && next.p.level > 1)
+  assert.ok([...next.p.bag, ...next.p.equip].some((item) => item?.grade === 3))
+  assert.equal(zone(next.d), 1)
+})
+
+test('a ninja standing with toes over a cliff can still mine the supporting ledge', () => {
+  const r = load(create(1)),
+    p = r.w.p
+  r.w.enemies = []
+  for (let j = 0; j < 65; j++) r.step(dt, { x: 0, z: j < 35 ? -1 : 0 })
+  assert.ok(p.grounded && !r.land.get(p.x, p.y - 0.01, p.z))
+  r.step(dt, { ...still, down: true })
+  assert.ok(p.dug > 0 && !p.grounded)
+})
+test('recall exits even a shallow pit while keeping the excavation', () => {
+  const r = arena(),
+    p = r.w.p
+  for (let j = 0; j < 34; j++) r.step(dt, { ...still, down: j === 0 })
+  assert.ok(p.grounded && p.y === 1)
+  r.surface()
+  assert.ok(p.grounded && p.y === 3)
+  assert.equal(r.land.get(0, 2, 12), 0)
 })

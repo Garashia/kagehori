@@ -1,13 +1,9 @@
-// World coordinates are in metres. Tiles are 2 m wide, with (0,0) in the centre.
-export const N = 21,
-  R = 10,
-  yaw = 0.47,
-  TAU = Math.PI * 2
-export const idx = (x, z) => Math.round(x / 2) + R + (Math.round(z / 2) + R) * N
-export const loc = (i) => ({ x: ((i % N) - R) * 2, z: (Math.floor(i / N) - R) * 2 })
-export const dist = (a, b) => Math.hypot(a.x - b.x, a.z - b.z)
+import { generate, attach, BOTTOM } from './world.js?v=3'
+import { moveBody, ray, clear } from './motion.js?v=3'
+export const TAU = Math.PI * 2
+export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
-export const zones = ['翡翠の洞窟', '紅蓮の坑道', '紫電の霊廟', '氷晶の深淵']
+export const zones = ['翡翠の空島', '紅葉の空島', '紫電の空島', '氷晶の空島']
 export const zone = (d) => Math.floor((d - 1) / 3) % zones.length
 export const slots = ['刀', '忍装束', '護符']
 export const grades = ['並', '上質', '希少', '伝説'],
@@ -41,12 +37,6 @@ function shuffle(a, r = Math.random) {
     ;[a[j], a[i]] = [a[i], a[j]]
   }
   return a
-}
-function random(seed) {
-  return () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
-    return seed / 4294967296
-  }
 }
 export const nextXP = (p) => 42 + 12 * p.level
 export const value = (it) => Math.ceil(it.power * (1 + it.plus * 0.18))
@@ -112,165 +102,16 @@ export function create(seed) {
   }
   return floor(p, 1, seed)
 }
+
 export function floor(p, d, seed = Math.floor(Math.random() * 4294967296)) {
-  const rand = random(seed),
-    tiles = [],
-    boss = d % 3 === 0
-  // Make the geology and chambers first. Goals are selected from the resulting clearings.
-  for (let i = 0; i < N * N; i++) {
-    const { x, z } = loc(i),
-      r = rand(),
-      rim = Math.abs(x) == 20 || Math.abs(z) == 20
-    tiles.push(rim ? 5 : r < 0.1 ? 2 : r < 0.21 ? 3 : r < 0.26 ? 4 : 1)
-  }
-  const carve = (x, z) => {
-    if (Math.abs(x) < 20 && Math.abs(z) < 20) tiles[idx(x, z)] = 0
-  }
-  const room = (x, z, n) => {
-    for (let u = -n; u <= n; u++)
-      for (let v = -n; v <= n; v++) if (u * u + v * v <= n * n + 1) carve(x + u * 2, z + v * 2)
-  }
-  for (let k = 0; k < 12; k++) {
-    let x = Math.floor(rand() * 15 - 7) * 2,
-      z = Math.floor(rand() * 15 - 7) * 2
-    room(x, z, (k % 2) + 1)
-    for (let j = 0; j < 9; j++) {
-      if (rand() < 0.5) x += rand() < 0.5 ? 2 : -2
-      else z += rand() < 0.5 ? 2 : -2
-      carve(x, z)
-    }
-  }
-  for (const x of [-1, 1])
-    for (const z of [-1, 1])
-      room(x * (10 + Math.floor(rand() * 3) * 2), z * (10 + Math.floor(rand() * 3) * 2), 1)
-  room(0, 0, boss ? 4 : 2)
-  const gate = { x: 0, z: boss ? -8 : -4 }
-  if (d === 1) {
-    for (let z = -4; z <= 4; z++)
-      for (let x = -4; x <= 4; x++) {
-        const m = [
-          '110031201',
-          '032000012',
-          '110000003',
-          '001000110',
-          '000000000',
-          '310000001',
-          '012100310',
-          '100001001',
-          '320110130',
-        ]
-        tiles[idx(x * 2, z * 2)] = +m[z + 4][x + 4]
-      }
-  }
-  const taken = [{ x: 0, z: 0 }, gate],
-    free = shuffle(
-      tiles.flatMap((v, i) => (v ? [] : [loc(i)])),
-      rand,
-    )
-  function take(q) {
-    taken.push(q)
-    tiles[idx(q.x, q.z)] = 0
-    return q
-  }
-  const choose = (min, pred = () => true) =>
-    free.find((q) => pred(q) && taken.every((v) => dist(q, v) >= min))
-  const drops = [],
-    enemies = []
-  function put(kind, q) {
-    if (q) drops.push({ ...take(q), kind })
-  }
-  if (!boss) {
-    for (const [a, b] of [
-      [1, -1],
-      [-1, -1],
-      [-1, 1],
-      [1, 1],
-    ]) {
-      const f = (q) => q.x * a >= 8 && q.z * b >= 8
-      put(
-        'jade',
-        d === 1 && a === 1 && b === -1 ? { x: 6, z: -4 } : choose(4, f) || { x: 12 * a, z: 12 * b },
-      )
-    }
-  }
-  for (let k = 0; k < 4; k++)
-    put('chest', k === 0 && d === 1 ? { x: -6, z: 0 } : choose(5, (q) => Math.hypot(q.x, q.z) > 7))
-  for (let i = 0; i < 4; i++)
-    put(
-      'potion',
-      choose(4, (q) => Math.hypot(q.x, q.z) > 9),
-    )
-  function spawn(kind, q, elite = false) {
-    if (!q) return
-    const scale = 1 + pressure(d) * (kind === 'boss' ? 4 : 1.15)
-    const hp = Math.round(
-      { bat: 23, mushroom: 38, oni: 45, boss: 310 }[kind] *
-        (1 + (d - 1) * 0.28) *
-        (elite ? 1.85 : 1) *
-        scale,
-    )
-    enemies.push({
-      ...take(q),
-      kind,
-      elite,
-      hp,
-      max: hp,
-      cd: rand() * 0.7 + 0.3,
-      wind: 0,
-      ang: yaw + rand() - 0.5,
-      stun: 0,
-    })
-  }
-  if (boss) spawn('boss', { x: 0, z: -5.6 })
-  if (d === 1) {
-    spawn('oni', { x: 4, z: 0 })
-    spawn('bat', { x: -4, z: 4 })
-    spawn('mushroom', { x: 6, z: 4 })
-  }
-  for (let i = 0; i < Math.min(32, d + 18); i++) {
-    const q = choose(3.5, (v) => Math.hypot(v.x, v.z) > 9)
-    spawn(
-      ['oni', 'bat', 'mushroom', 'oni'][Math.floor(rand() * 4)],
-      q,
-      d > 1 && rand() < 0.15 + 0.15 * pressure(d),
-    )
-  }
-  Object.assign(p, {
-    x: 0,
-    z: 0,
-    ang: yaw + 0.45,
-    dash: 0,
-    inv: 1,
-    cool: 0,
-    cd: 0,
-    hit: 0,
-    combo: 0,
-    swing: 0,
-    dig: 0,
-  })
-  return {
-    version: 1,
-    p,
-    d,
-    seed,
-    tiles,
-    gate,
-    drops,
-    enemies,
-    jade: 0,
-    boss,
-    open: false,
-    shots: [],
-    time: 0,
-  }
+  return generate(p, d, seed)
 }
 export class Run {
-  constructor(world, emit) {
+  constructor(world, emit = () => {}) {
     this.w = world
     this.emit = emit
+    this.land = attach(world)
     this.refresh()
-    this.pathTimer = 0
-    this.flow = new Int16Array(N * N)
   }
   refresh() {
     this.s = stats(this.w.p)
@@ -351,56 +192,160 @@ export class Run {
     p.hit = 0.18
     this.emit('hurt', p, n)
   }
-  dig(i) {
-    const { p, tiles, enemies } = this.w,
-      k = tiles[i]
-    if (!k || k === 5) return
-    const q = loc(i)
-    tiles[i] = 0
-    p.dug++
-    this.pathTimer = 0
-    this.emit('dig', q, k, i)
-    this.energy(10 + p.arts[1] * 6 + (k === 3 ? 30 : 0))
-    if (k === 2) {
-      p.gold += 10
-      this.emit('coin', q, 10)
+
+  // Aim from the ninja's chest. Horizontal bores leave a walkable floor.
+  aim(mode = 'dig', tilt) {
+    const { p, yaw, pitch } = this.w
+    // The centre can hang over a cliff while a corner of the foot still rests on it.
+    if (mode === 'down' && p.grounded) {
+      const y = Math.floor(p.y - 0.01)
+      for (const x of [Math.floor(p.x), Math.floor(p.x - 0.3299999), Math.floor(p.x + 0.3299999)])
+        for (const z of [Math.floor(p.z), Math.floor(p.z - 0.3299999), Math.floor(p.z + 0.3299999)])
+          if (this.land.get(x, y, z)) return { x, y, z, vertical: true }
     }
-    if (k === 3) this.heal(5)
-    if (k === 4 || this.s.mod[3]) {
-      this.emit('blast', q)
-      for (const e of enemies)
-        if (dist(q, e) < 4.8) this.hurt(e, this.s.atk * ((k === 4 ? 3 : 0) + this.s.mod[3] * 0.7))
-      if (k === 4) for (const j of [i - 1, i + 1, i - N, i + N]) this.dig(j)
+    const ang = mode === 'dash' ? p.dir : Math.PI - yaw
+    let angle =
+      mode === 'down' ? Math.PI / 2 : mode === 'up' ? -Math.PI / 2 : mode === 'dash' ? 0 : (tilt ?? pitch)
+    if (Math.abs(angle) < 0.205) angle = 0
+    // A shallow look into a wall at the standard camera angle should cut a level gallery.
+    if (
+      mode === 'dig' &&
+      angle > 0 &&
+      angle <= 0.29 &&
+      ray(this.land, p.x, p.y + 0.86, p.z, Math.sin(ang), 0, Math.cos(ang), 3.4)
+    )
+      angle = 0
+    const range = mode === 'dash' ? 1.45 : angle < -0.7 ? 7.65 : 4.45
+    const x = Math.sin(ang) * Math.cos(angle),
+      z = Math.cos(ang) * Math.cos(angle)
+    let q = ray(this.land, p.x, p.y + 0.86, p.z, x, -Math.sin(angle), z, range)
+    if (!q && mode === 'dig' && angle >= 0 && angle < 0.6 && p.grounded) {
+      q = ray(this.land, p.x, p.y + 0.86, p.z, x, -0.56, z, 3)
     }
+    if (!q) return null
+    return { ...q, flat: angle === 0 && q.y >= Math.floor(p.y), vertical: Math.abs(angle) > 1.22 }
   }
-  move(q, dx, dz, canDig = false) {
-    const { tiles, p } = this.w
-    // Slide along a wall when one component of a diagonal is blocked.
-    for (const [axis, v] of Math.abs(dx) > Math.abs(dz)
-      ? [
-          ['x', dx],
-          ['z', dz],
-        ]
-      : [
-          ['z', dz],
-          ['x', dx],
-        ]) {
-      if (Math.abs(v) < 0.00001) continue
-      const edge = q[axis] + v + Math.sign(v) * 0.36,
-        i = axis === 'x' ? idx(edge, q.z) : idx(q.x, edge)
-      if (tiles[i] && canDig && (p.dig <= 0 || p.dash > 0) && tiles[i] !== 5) {
-        this.dig(i)
-        p.dig = 0.17
-        p.swing = Math.max(p.swing, 0.14)
-      }
-      if (!tiles[i] || (q.kind === 'bat' && tiles[i] !== 5)) q[axis] += v
+  carve(q, r = 1.58, ability = true) {
+    if (!q) return 0
+    const { p, enemies } = this.w,
+      land = this.land
+    const queue = [{ ...q, r }],
+      seen = new Set()
+    let count = 0,
+      gold = 0,
+      blue = 0,
+      blast = 0
+    for (let c = 0; c < queue.length; c++) {
+      const { x, y, z, r, flat } = queue[c],
+        n = Math.floor(r)
+      for (let i = -n; i <= n; i++)
+        for (let j = -n; j <= n; j++)
+          for (let k = -n; k <= n; k++) {
+            if (i * i + j * j + k * k > r * r || (flat && y + j < Math.floor(p.y))) continue
+            const block = land.cut(x + i, y + j, z + k)
+            if (!block) continue
+            count++
+            if (block === 2) gold++
+            if (block === 3) blue++
+            if (block === 4 && queue.length < 12) {
+              queue.push({ x: x + i, y: y + j, z: z + k, r: 2.45 })
+              blast++
+            }
+            if (count < 4 || (count % 13 === 0 && count <= 100))
+              this.emit('dig', { x: x + i + 0.5, y: y + j + 0.5, z: z + k + 0.5 }, block)
+          }
     }
+    if (!count) return 0
+    if (
+      q.y <= p.y &&
+      Math.hypot(q.x + 0.5 - p.x, q.z + 0.5 - p.z) < 2.4 &&
+      land.surface(p.x, p.z, p.y - 0.05) < BOTTOM
+    )
+      p.mineExit = true
+    p.dug += count
+    if (ability) this.energy(5 + Math.min(5, count) + p.arts[1] * 6 + Math.min(30, blue * 7))
+    if (gold) {
+      p.gold += 2 * gold
+      this.emit('coin', p, 2 * gold)
+    }
+    if (blue) this.heal(Math.min(8, 2 * blue))
+    if (blast || this.s.mod[3]) {
+      const sources = blast ? queue.slice(1) : [q]
+      for (const a of sources) {
+        const centre = { x: a.x + 0.5, y: a.y + 0.5, z: a.z + 0.5 }
+        this.emit('blast', centre, 3.6)
+        for (const e of enemies)
+          if (!seen.has(e) && dist(e, centre) < 4.8) {
+            this.hurt(e, this.s.atk * ((blast ? 3 : 0) + this.s.mod[3] * 0.7))
+            seen.add(e)
+          }
+      }
+    }
+    return count
+  }
+  drill(mode, tilt, target) {
+    const p = this.w.p
+    const q = target || this.aim(mode, tilt)
+    if (!q) return false
+    if (dist(p, q) > 8.5) return false
+    const count = this.carve(q, target ? 1.15 : mode === 'down' ? 1.8 : 1.7)
+    if (count) {
+      p.swing = 0.23
+      p.dig = mode === 'down' ? 0.23 : 0.19
+      if (mode !== 'down' && mode !== 'up')
+        p.ang = target ? Math.atan2(q.x + 0.5 - p.x, q.z + 0.5 - p.z) : Math.PI - this.w.yaw
+    }
+    return count > 0
+  }
+  surface() {
+    const { p } = this.w
+    // Find safe remaining ground even when the original spawn was excavated.
+    let best = null
+    for (let k = 0; k < 28 && !best; k++)
+      for (let i = -k; i <= k; i++)
+        for (let j = -k; j <= k; j++) {
+          const y = this.land.surface(i, 12 + j)
+          if (y < 3 || best) continue
+          best = { x: i + 0.5, y, z: 12 + j + 0.5 }
+        }
+    if (!best) {
+      for (let z = -28; z < 28 && !best; z++)
+        for (let x = -28; x < 28 && !best; x++) {
+          const y = this.land.surface(x, z)
+          if (y > BOTTOM) best = { x: x + 0.5, y, z: z + 0.5 }
+        }
+    }
+    if (!best) {
+      this.w.through = true
+      return
+    }
+    Object.assign(p, best, {
+      vx: 0,
+      vy: 0,
+      vz: 0,
+      inv: 1.75,
+      dash: 0,
+      ang: Math.PI,
+      grounded: true,
+      stepLift: 0,
+      wallKick: 0,
+      mineExit: false,
+      climbing: false,
+      doubleReady: true,
+      jumpBuffer: 0,
+      coyote: 0,
+    })
+    this.w.yaw = 0
+    this.w.pitch = 0.27
+    this.w.through = false
+    this.w.diving = false
+    this.emit('return', p)
   }
   slash() {
-    const { p, enemies, tiles } = this.w,
+    const { p, enemies } = this.w,
       { range, delay, atk, crit, mod } = this.s
     const target = enemies
-      .filter((e) => e.hp > 0 && dist(p, e) < range + 0.45)
+      .filter((e) => e.hp > 0 && dist(p, e) < range + 0.45 && clear(this.land, p, e))
       .sort((a, b) => dist(p, a) - dist(p, b))[0]
     if (target) p.ang = Math.atan2(target.x - p.x, target.z - p.z)
     p.combo = (p.combo % 3) + 1
@@ -410,17 +355,12 @@ export class Run {
       sx = Math.sin(p.ang),
       sz = Math.cos(p.ang)
     this.emit('slash', p, spin, range)
-    for (let j = 0; j < 4; j++) {
-      const a = p.ang + (j * Math.PI) / 2,
-        i = idx(p.x + Math.sin(a) * 1.48, p.z + Math.cos(a) * 1.48)
-      if (tiles[i]) this.dig(i)
-      if (!spin) break
-    }
     let hits = 0
     for (const e of enemies) {
       const d = dist(p, e)
       if (
         e.hp <= 0 ||
+        !clear(this.land, p, e) ||
         d > range + (spin ? 0.8 : 0.12) ||
         (!spin && (e.x - p.x) * sx + (e.z - p.z) * sz < -0.22 * d)
       )
@@ -430,7 +370,7 @@ export class Run {
       if (spin && e.kind !== 'boss') {
         e.stun = 0.34
         e.wind = 0
-        this.move(e, (e.x - p.x) * 0.23, (e.z - p.z) * 0.23)
+        e.vy = 4
       }
       if (mod[0]) {
         const b = enemies.find((a) => a !== e && a.hp > 0 && dist(e, a) < 5.5)
@@ -446,6 +386,11 @@ export class Run {
   shoot(q, a, friendly, power, speed = friendly ? 11 : 5.4) {
     this.w.shots.push({
       x: q.x,
+      y: q.y + 0.77,
+      vy:
+        !friendly && q.kind === 'mushroom'
+          ? clamp(((this.w.p.y - q.y) * speed) / Math.max(1, dist(q, this.w.p)), -4, 4)
+          : 0,
       z: q.z,
       vx: Math.sin(a) * speed,
       vz: Math.cos(a) * speed,
@@ -484,25 +429,10 @@ export class Run {
     this.w.open = true
     this.emit('gate', this.w.gate)
   }
-  updateFlow() {
-    const { p, tiles } = this.w,
-      queue = [idx(p.x, p.z)],
-      flow = this.flow
-    flow.fill(999)
-    flow[queue[0]] = 0
-    for (let j = 0; j < queue.length; j++) {
-      const i = queue[j]
-      for (const n of [i - 1, i + 1, i - N, i + N])
-        if (!tiles[n] && flow[n] === 999) {
-          flow[n] = flow[i] + 1
-          queue.push(n)
-        }
-    }
-    this.pathTimer = 0.19
-  }
+
   foe(e, dt) {
     const { p, enemies } = this.w,
-      d = dist(p, e),
+      d = dist(e, p),
       boss = e.kind === 'boss',
       bat = e.kind === 'bat',
       ranged = e.kind === 'mushroom'
@@ -513,60 +443,67 @@ export class Run {
     e.stun -= dt
     e.flash = Math.max(0, (e.flash || 0) - dt)
     e.walk = 0
-    if (e.hp <= 0 || e.stun > 0 || (d > 16 && !boss)) return
-    if (e.echo && (e.echo.delay -= dt) <= 0) {
-      this.volley(e, e.echo.pattern, e.echo.angle, true)
-      e.echo = null
-    }
-    if (e.wind > 0) {
-      e.wind -= dt
-      if (e.wind <= 0) {
-        e.cd = boss ? (rage ? 0.72 : 1.14) : ranged ? 1.78 : elite ? 0.82 : 1
-        if (ranged) {
-          this.shoot(e, e.ang, false, e.elite ? 16 : 11)
-          if (elite) for (const side of [-1, 1]) this.shoot(e, e.ang + side * 0.34, false, 16)
-        } else {
-          this.emit('smash', e, e.radius)
-          if (d < e.radius) this.damage((boss ? 24 : bat ? 8 : 12) * (e.elite ? 1.4 : 1))
-          if (boss) this.bossSmash(e)
+    if (e.hp <= 0) return
+    let dx = 0,
+      dz = 0,
+      jump = false
+    const view = d < (boss ? 22 : bat ? 12 : 10) && clear(this.land, e, p)
+    if (view) e.alert = 2
+    else e.alert = Math.max(0, (e.alert || 0) - dt)
+    if (e.stun <= 0 && e.alert > 0) {
+      if (e.echo && (e.echo.delay -= dt) <= 0) {
+        this.volley(e, e.echo.pattern, e.echo.angle, true)
+        e.echo = null
+      }
+      if (e.wind > 0) {
+        e.wind -= dt
+        if (e.wind <= 0) {
+          e.cd = boss ? (rage ? 0.72 : 1.14) : ranged ? 1.78 : elite ? 0.82 : 1
+          if (ranged) {
+            this.shoot(e, e.ang, false, e.elite ? 16 : 11)
+            if (elite) for (const side of [-1, 1]) this.shoot(e, e.ang + side * 0.34, false, 16)
+          } else {
+            this.emit('smash', e, e.radius)
+            if (view && d < e.radius && Math.abs(p.y - e.y) < 1.5)
+              this.damage((boss ? 24 : bat ? 8 : 12) * (e.elite ? 1.4 : 1))
+            if (boss) this.bossSmash(e)
+          }
+        }
+      } else {
+        e.ang = Math.atan2(p.x - e.x, p.z - e.z)
+        if (view && d < (boss ? 3.35 : ranged ? 8 : elite ? 2.05 : 1.66) && e.cd <= 0) {
+          e.duration = e.wind = boss ? 0.85 : ranged ? 0.57 : 0.48
+          e.radius = boss ? (rage ? 4.45 : 3.95) : ranged ? 0.84 : elite ? 2.45 : 2.08
+        } else if (d > (boss ? 1.7 : ranged ? 4 : 1.03)) {
+          const speed =
+            (boss ? 2.6 + pressure(this.w.d) : bat ? 2.9 : ranged ? 1.5 : 2.1) * (e.elite ? 1.18 : 1)
+          dx = Math.sin(e.ang) * speed
+          dz = Math.cos(e.ang) * speed
+          for (const b of enemies)
+            if (b !== e && dist(e, b) < 1.13) {
+              dx += (e.x - b.x) * 1.25
+              dz += (e.z - b.z) * 1.25
+            }
+          jump = !bat && e.grounded && p.y > e.y + 1.05 && p.y < e.y + 3
+          e.walk = 1
         }
       }
-      return
-    }
-    let target = p
-    if (!bat) {
-      const i = idx(e.x, e.z),
-        flow = this.flow
-      if (!boss && flow[i] > 7) return
-      if (flow[i] > 1 && flow[i] < 999) {
-        const n = [i - 1, i + 1, i - N, i + N].find((j) => flow[j] < flow[i])
-        if (n != null) target = loc(n)
+    } else e.wind = 0
+    // The general can see across the ravine. Probe beyond the front of
+    // his stance so he can pursue on stairs without chasing into a shaft.
+    // Excavating the ground beneath him still lets gravity take over.
+    if (boss && (dx || dz)) {
+      const ahead = 0.86 / Math.hypot(dx, dz)
+      if (this.land.surface(e.x + dx * ahead, e.z + dz * ahead, e.y + 1) < e.y - 2.5) {
+        dx = dz = 0
+        jump = false
+        e.walk = 0
       }
-      if (boss && flow[i] === 999 && e.cd <= 0) {
-        this.dig(idx(e.x + ((p.x - e.x) * 1.6) / d, e.z + ((p.z - e.z) * 1.6) / d))
-        e.cd = 0.36
-      }
-    } else if (d > 10) return
-    e.ang = Math.atan2(target.x - e.x, target.z - e.z)
-    if (d < (boss ? (advanced ? 3.7 : 3.1) : ranged ? 7 : elite ? 1.95 : 1.62) && e.cd <= 0) {
-      e.ang = Math.atan2(p.x - e.x, p.z - e.z)
-      e.duration = e.wind = boss ? 0.85 : ranged ? 0.57 : 0.48
-      e.radius = boss ? (rage ? 4.45 : 3.95) : ranged ? 0.84 : elite ? 2.4 : 2.04
-      return
     }
-    if (d > (boss ? 1.9 : ranged ? 4.4 : 1.05)) {
-      const s =
-        (boss ? 2.55 + pressure(this.w.d) : bat ? 2.42 : ranged ? 1.32 : 1.9) * (e.elite ? 1.2 : 1) * dt
-      let dx = Math.sin(e.ang),
-        dz = Math.cos(e.ang)
-      for (const b of enemies)
-        if (b !== e && dist(e, b) < 1.16) {
-          dx += (e.x - b.x) * 0.82
-          dz += (e.z - b.z) * 0.82
-        }
-      this.move(e, dx * s, dz * s)
-      e.walk = 1
-    }
+    if (bat && d < 13 && e.alert > 0)
+      e.vy = clamp((p.y + 0.38 + Math.sin(this.w.time * 2) * 0.45 - e.y) * 3, -4, 4) + dt * 30
+    moveBody(this.land, e, dt, dx, dz, jump)
+    if (e.y < BOTTOM - 1) this.hurt(e, e.hp)
   }
   step(dt, input) {
     const w = this.w,
@@ -582,7 +519,7 @@ export class Run {
       p.dash = 0.19
       p.inv = 0.38
       p.cool = s.dash
-      p.dir = p.ang
+      p.dir = moving ? p.ang : Math.PI - w.yaw
       for (const e of enemies) e.tag = false
       this.emit('dash', p)
     }
@@ -599,32 +536,67 @@ export class Run {
             e.stun = 0.6
           }
         }
-      for (let i = 0; i < w.tiles.length; i++) if (w.tiles[i] && dist(p, loc(i)) < 3.25) this.dig(i)
+
+      const center = { x: Math.floor(p.x), y: Math.floor(p.y + 0.9), z: Math.floor(p.z) }
+      this.carve(center, 2.7, false)
     }
+    let dx = input.x * 6.1,
+      dz = input.z * 6.1
     if (p.dash) {
-      this.move(p, Math.sin(p.dir) * dt * 26, Math.cos(p.dir) * dt * 26, true)
+      dx = Math.sin(p.dir) * 23
+      dz = Math.cos(p.dir) * 23
+      p.vy = 0
+      this.carve(this.aim('dash'), 1.55)
       for (const e of enemies)
-        if (!e.tag && dist(e, p) < 1.6) {
+        if (!e.tag && dist(e, p) < 1.7) {
           e.tag = true
           this.hurt(e, s.atk * 1.6)
         }
     } else {
-      if (moving) this.move(p, input.x * dt * 5.55, input.z * dt * 5.55, true)
+      if ((input.dig || input.down || input.up || input.target) && !p.dig) {
+        const mode = input.down ? 'down' : input.up ? 'up' : 'dig'
+        // Give the player time to see and explore each large cavern on landing.
+        if (mode !== 'down' || p.vy >= -11) this.drill(mode, input.tilt, input.target)
+      }
       if (input.attack && !p.cd) {
         this.slash()
         p.chain = 0.94
       }
     }
+    const before = p.vy
+    if (moveBody(this.land, p, dt, dx, dz, input.jump, true)) this.emit('jump', p)
+    if (p.grounded) p.mineExit = false
+    if (before < -13 && p.grounded) {
+      if (input.down) p.dig = Math.max(p.dig, 0.44)
+      this.emit('land', p, 2.9)
+      for (const e of enemies) if (dist(p, e) < 3.2) this.hurt(e, s.atk * 1.35)
+    }
     p.walk = +moving
+    if (p.y < BOTTOM - 1) {
+      if (Math.hypot(p.x, p.z) < 23 || p.mineExit) {
+        w.through = true
+        return 'descend'
+      }
+      this.surface()
+    }
+    if (w.through) return 'descend'
     for (let i = drops.length - 1; i >= 0; i--) {
       const q = drops[i]
-      if (dist(p, q) > 1.4 || (q.kind === 'potion' && p.hp >= this.s.hp)) continue
+      if (!this.land.get(q.x, q.y - 0.1, q.z) && q.kind !== 'jade') {
+        const ground = this.land.surface(q.x, q.z, q.y)
+        if (ground > BOTTOM) q.y = Math.max(ground, q.y - dt * 10)
+      }
+      if (dist(p, q) > 1.52 || !clear(this.land, p, q) || (q.kind === 'potion' && p.hp >= this.s.hp))
+        continue
       drops.splice(i, 1)
       this.emit('take', q)
       if (q.kind === 'jade') {
         w.jade++
         this.level(18)
-        if (w.jade === 3) this.open()
+        if (w.jade === 3) {
+          this.loot(3)
+          this.open()
+        }
       }
       if (q.kind === 'potion') this.heal(this.s.hp * 0.36)
       if (q.kind === 'chest') {
@@ -632,25 +604,26 @@ export class Run {
         this.loot(Math.random() < 0.25 ? 3 : 2)
       }
     }
-    this.pathTimer -= dt
-    if (this.pathTimer <= 0) this.updateFlow()
     for (const e of enemies) this.foe(e, dt)
     for (let j = shots.length - 1; j >= 0; j--) {
       const q = shots[j]
       q.life -= dt
       q.x += q.vx * dt
+      q.y += q.vy * dt
       q.z += q.vz * dt
-      if (w.tiles[idx(q.x, q.z)] || q.life <= 0) {
+      if (this.land.get(q.x, q.y, q.z) || q.life <= 0) {
         shots.splice(j, 1)
         continue
       }
+      const contact = (e) =>
+        Math.hypot(e.x - q.x, e.y + 0.75 - q.y, e.z - q.z) < (e.kind === 'boss' ? 1.15 : 0.81)
       if (q.friendly) {
-        const e = enemies.find((e) => e.hp > 0 && dist(e, q) < 0.78)
+        const e = enemies.find((e) => e.hp > 0 && contact(e))
         if (e) {
           this.hurt(e, q.power)
           shots.splice(j, 1)
         }
-      } else if (dist(p, q) < 0.62) {
+      } else if (contact(p)) {
         this.damage(q.power)
         shots.splice(j, 1)
       }
@@ -658,6 +631,6 @@ export class Run {
     w.enemies = enemies.filter((e) => e.hp > 0)
     if (p.hp <= 0) return 'dead'
     if (p.choices.length) return 'choice'
-    if (w.open && dist(p, w.gate) < 1.3) return 'descend'
+    if (w.open && dist(p, w.gate) < 1.55) return 'descend'
   }
 }
