@@ -366,6 +366,8 @@ export function resetBody(p, at) {
     dig: 0,
     hit: 0,
     swing: 0,
+    strike: 0,
+    bombCd: 0,
     combo: 0,
     chain: 0,
     walk: 0,
@@ -470,7 +472,8 @@ export function generate(p, d, seed) {
     spawn('mushroom', -4.56, -6.5)
   }
   spawn('bat', -3.85 * m, 1.62)
-  spawn('oni', 5.75, 12.8)
+  // First throw can hit the sentry and carve a path through its perch.
+  spawn('oni', t.perches[0][0], t.perches[0][2])
   spawn('oni', 4, 14, -5)
   spawn('mushroom', -3, 12, -5)
   spawn('bat', 2.5, 9, -15)

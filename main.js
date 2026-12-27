@@ -1,4 +1,6 @@
-import { View } from './scene.js?v=4'
+import { inFrame, guides } from './signals.js?v=5'
+import { direct } from './encounter.js?v=5'
+import { View } from './scene.js?v=5'
 import {
   Run,
   create,
@@ -19,9 +21,9 @@ import {
   clamp,
   dist,
   TAU,
-} from './core.js?v=4'
-import { icon } from './icons.js?v=4'
-import { audio } from './audio.js?v=4'
+} from './core.js?v=5'
+import { icon } from './icons.js?v=5'
+import { audio } from './audio.js?v=5'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
@@ -48,6 +50,7 @@ let input = { x: 0, z: 0 },
   origin,
   cameraDrag = null,
   bore = null,
+  aiming = null,
   popups = []
 try {
   const s = JSON.parse(localStorage.getItem(key))
@@ -99,6 +102,7 @@ function resumeAudio() {
   if (sound) audio('on')
 }
 function titleInfo() {
+  $('titleReset').hidden = !saved
   $('start').querySelector('span').textContent = saved ? '続きから' : 'いざ、出陣'
   $('record').textContent = saved
     ? '第 ' + saved.d + ' 島　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
@@ -198,7 +202,8 @@ function clearInput() {
   held = {}
   queued = {}
   delayedAttack = 0
-  stickID = cameraDrag = bore = null
+  stickID = cameraDrag = bore = aiming = null
+  if (view) view.aimBomb = false
   if (run) run.w.looking = run.w.diving = false
   $('stick').removeAttribute('style')
   $('stick').firstChild.removeAttribute('style')
@@ -209,6 +214,7 @@ function setWorld(w) {
   w.diving = false
   view.title = false
   if (view.w !== w) view.setup(w)
+  run.inFrame = (e, h) => inFrame(view, e, h)
   preview = null
   $('toast').textContent = ''
   popups = []
@@ -220,6 +226,7 @@ function setWorld(w) {
   $('floor').innerHTML = '<strong>第 ' + w.d + ' 島</strong>' + zones[zone(w.d)]
   $('quest').dataset.key = ''
   resize()
+  direct(run, 0)
   hint(
     w.open
       ? '光る鳥居へ戻れ'
@@ -227,8 +234,8 @@ function setWorld(w) {
         ? '鳥居を守る獄門将軍を倒せ'
         : w.d === 1
           ? coarse.matches
-            ? '左で移動　右で視点　土遁を長押しで潜る'
-            : '<kbd>WASD</kbd> 移動　ドラッグで視点　<kbd>F</kbd> 土遁　<kbd>Q</kbd> 真下'
+            ? '爆弾をタップで投げる　長押しで狙う'
+            : '<kbd>WASD</kbd> 移動　<kbd>B</kbd> 爆弾・長押しで照準　<kbd>F</kbd> 土遁'
           : '勾玉を3つ集めるか、島の底を掘り抜け',
     0,
   )
@@ -320,7 +327,7 @@ const button = (id, label, main = false) =>
   '<button class="btn ' + (main ? 'main' : '') + '" id="' + id + '">' + label + '</button>'
 function back() {
   audio('ui')
-  if (state === 'error' || (state === 'help' && modalParent === 'title')) {
+  if (state === 'error' || ((state === 'help' || state === 'reset') && modalParent === 'title')) {
     state = 'title'
     $('dialog').hidden = true
     return
@@ -341,6 +348,14 @@ function help() {
   audio('ui')
   const lines = [
     [
+      'bomb',
+      '<strong>「爆弾」をタップ</strong>で正面に投げる。押したまま指を動かして狙い、離すと投げる。着弾点の地形を半径3.25m削り、敵も吹き飛ばす。弾数は無制限。',
+    ],
+    [
+      'star',
+      '<strong>正面にいる妖だけが近づいて攻撃</strong>する。赤い印が目印。「！」の輪が一周する前に影走りで避けよう。',
+    ],
+    [
       'pick',
       '<strong>掘りたい地形をタップ</strong>。手が届く土、石、床、壁、天井を崩せる。左スティックで移動、右側をスワイプして辺りを見渡そう。',
     ],
@@ -358,7 +373,7 @@ function help() {
     ],
     [
       'slash',
-      '<strong>斬撃を長押し</strong>で三段斬り。とどめや三段目で妖を吹き飛ばし、壁ごと砕こう。掘った石は最大3つまで忍者の周りを回り、次の斬撃で飛んでいく。',
+      '<strong>斬撃を長押し</strong>で三段斬り。三段目で妖を吹き飛ばし、壁にぶつけて追撃。斬撃や忍術、影走りで足場は壊れない。掘った石は最大3つまで忍者の周りを回り、次の斬撃で飛んでいく。',
     ],
     [
       'spell',
@@ -371,7 +386,7 @@ function help() {
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。クリックで掘削、F 長押しで土遁、Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。B を押したまま狙って離すと爆弾。クリックで掘削、F 長押しで土遁、Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -404,7 +419,9 @@ function pause() {
       '<p>' +
       (storageOK ? 'このブラウザに自動保存' : '保存できません。画面を閉じると進行が失われます') +
       '</p>' +
-      '<button id="reset" style="font-size:12px;color:#acb7c3;padding:8px">最初から遊ぶ</button>',
+      '<button id="reset" class="resetData">' +
+      icon('reset') +
+      'データを初期化</button>',
   )
   $('go').onclick = play
   $('recall').onclick = () => {
@@ -414,25 +431,57 @@ function pause() {
   $('gear').onclick = () => inventory()
   $('home').onclick = home
   $('manual').onclick = help
-  $('reset').onclick = () => {
-    modal(
-      'reset',
-      '最初から遊ぶ',
-      '<p>第 ' +
-        w.d +
-        ' 島までの装備・レベル・進行を消して、第1島から新しく始めますか？</p><div class="row">' +
-        button('no', 'やめる', true) +
-        button('yes', '消して開始') +
-        '</div>',
-    )
-    $('no').onclick = back
-    $('yes').onclick = () => {
-      $('bag').classList.remove('new')
+  $('reset').onclick = resetPrompt
+  soundIcon()
+}
+function resetPrompt() {
+  const fromTitle = state === 'title'
+  const saveData = fromTitle ? saved : run?.w
+  if (!saveData) return
+  modalParent = state
+  modal(
+    'reset',
+    'データを初期化',
+    '<p>第 ' +
+      saveData.d +
+      ' 島　／　Lv. ' +
+      saveData.p.level +
+      '　／　' +
+      saveData.p.gold +
+      ' 両</p>' +
+      '<p>このブラウザの装備・成長・小判・掘った地形を含む、現在の冒険の記録を消します。元には戻せません。音の設定は残ります。</p>' +
+      '<div class="row">' +
+      button('no', 'やめる', true) +
+      button('yes', fromTitle ? '初期化する' : '初期化して出陣') +
+      '</div>',
+  )
+  $('no').onclick = back
+  $('yes').onclick = () => {
+    try {
+      localStorage.removeItem(key)
+    } catch {
+      $('yes').disabled = true
+      $('yes').textContent = '保存先にアクセスできません'
+      return
+    }
+    // Forget the old Run before any pagehide or modal can write it back.
+    saved = run = undefined
+    $('bag').classList.remove('new')
+    $('titleReset').hidden = true
+    clearTimeout(hintID)
+    clearTimeout(toastID)
+    if (fromTitle) {
+      $('dialog').hidden = true
+      state = 'title'
+      titleInfo()
+      if (!preview) requestAnimationFrame(showIsland)
+    } else {
+      resumeAudio()
       setWorld(create())
     }
   }
-  soundIcon()
 }
+$('titleReset').onclick = resetPrompt
 $('pause').onclick = pause
 function dead() {
   const { p, d } = run.w
@@ -819,7 +868,7 @@ function labels(dt) {
       ? enemies.find((e) => e.kind === 'boss')
       : drops.filter((q) => q.kind === 'jade').sort((a, b) => dist(a, p) - dist(b, p))[0]
   const { yaw } = run.w
-  if (target) {
+  if (target && !view.aimBomb && !enemies.some((e) => e.wind > 0 || e.echo)) {
     const dx = target.x - p.x,
       dz = target.z - p.z
     const u = dx * Math.cos(yaw) + dz * Math.sin(yaw),
@@ -870,15 +919,7 @@ function labels(dt) {
     tip.stroke()
     tip.restore()
   }
-  for (const e of enemies) {
-    if (e.hp <= 0 || dist(p, e) > 12 || e.kind === 'boss' || (e.hp === e.max && !e.elite)) continue
-    const [x, y] = view.project(e, e.elite ? 2.13 : 1.66),
-      len = clamp(w / 24, 30, 62)
-    tip.fillStyle = '#040c18'
-    tip.fillRect(x - len * 0.5 - 1, y - 1, len + 2, 6)
-    tip.fillStyle = e.elite ? '#d689ff' : '#ff563e'
-    tip.fillRect(x - len * 0.5, y, (len * e.hp) / e.max, 4)
-  }
+  guides(tip, view, run)
   for (let j = popups.length - 1; j >= 0; j--) {
     const g = popups[j]
     g.t += dt
@@ -933,6 +974,9 @@ function updateHUD(dt) {
     $('bossbar').hidden = !b
   }
   if (b) $('bossbar').firstChild.style.width = (100 * b.hp) / b.max + '%'
+  $('bomb').firstChild.hidden = !p.bombCd
+  $('bomb').querySelector('em').textContent = p.bombCd ? (Math.ceil(p.bombCd * 10) / 10).toFixed(1) : ''
+  uiBomb(view.aimBomb)
   $('dash').firstChild.hidden = !p.cool
   $('dash').querySelector('em').textContent = p.cool ? Math.ceil(p.cool) : ''
   $('spell').firstChild.hidden = p.ki >= s.cost
@@ -943,6 +987,48 @@ function updateHUD(dt) {
     mapTimer = 0.23
   }
   labels(dt)
+}
+function uiBomb(preview) {
+  const el = $('bomb').querySelector('span'),
+    label = preview ? '離す' : '爆弾'
+  if (el.textContent !== label) el.textContent = label
+}
+function startAim(e) {
+  if (aiming || state !== 'play') return
+  resumeAudio()
+  wake()
+  aiming = { id: e?.pointerId ?? 'key', x: e?.clientX, y: e?.clientY, yaw: run.w.yaw, pitch: run.w.pitch }
+  $('bomb').classList.add('pressed')
+}
+function releaseAim(id, fire) {
+  if (aiming?.id !== id) return
+  aiming = null
+  $('bomb').classList.remove('pressed')
+  if (fire && state === 'play') {
+    if (run.w.p.bombCd > 0.02) toast('爆弾を準備中', '#ffdf92', 570)
+    else queued.bomb = true
+  }
+}
+$('bomb').onpointerdown = (e) => {
+  if (aiming || state !== 'play') return
+  e.preventDefault()
+  $('bomb').setPointerCapture(e.pointerId)
+  startAim(e)
+}
+$('bomb').onpointermove = (e) => {
+  if (aiming?.id !== e.pointerId) return
+  const dx = e.clientX - aiming.x,
+    dy = e.clientY - aiming.y
+  if (Math.hypot(dx, dy) < 4) return
+  run.w.yaw = aiming.yaw + dx * (coarse.matches ? 0.012 : 0.007)
+  run.w.pitch = clamp(aiming.pitch + dy * (coarse.matches ? 0.012 : 0.007), -1.43, 1.43)
+}
+$('bomb').onpointerup =
+  $('bomb').onpointercancel =
+  $('bomb').onlostpointercapture =
+    (e) => releaseAim(e.pointerId, e.type === 'pointerup')
+$('bomb').onclick = (e) => {
+  if (e.detail === 0 && state === 'play') activate('bomb')
 }
 function activate(a) {
   wake()
@@ -975,7 +1061,7 @@ function controls(dt) {
     ...queued,
   }
   w.diving = !!a.down
-  w.looking = !!(cameraDrag?.moved || pressed.ArrowDown || pressed.ArrowUp || bore)
+  w.looking = !!(aiming || cameraDrag?.moved || pressed.ArrowDown || pressed.ArrowUp || bore)
   queued = {}
   if (a.attack && run.w.p.cd <= dt) delayedAttack = 0
   else delayedAttack -= dt
@@ -998,6 +1084,7 @@ function stickMove(e) {
   }
 }
 function tapGround(e) {
+  if (aiming || held.attack || pressed.KeyJ || run.w.p.strike > 0) return
   const tile = view.pick(e.clientX, e.clientY)
   if (tile) {
     wake()
@@ -1135,6 +1222,7 @@ addEventListener('keydown', (e) => {
   if (state !== 'play') return
   if (
     ![
+      'KeyB',
       'KeyF',
       'KeyQ',
       'KeyX',
@@ -1159,6 +1247,10 @@ addEventListener('keydown', (e) => {
     return
   e.preventDefault()
   if (e.repeat) return
+  if (k === 'KeyB') {
+    startAim()
+    return
+  }
   if (k === 'KeyR') {
     clearInput()
     run.surface()
@@ -1186,6 +1278,7 @@ addEventListener('keydown', (e) => {
   }
 })
 addEventListener('keyup', (e) => {
+  if (e.code === 'KeyB') releaseAim('key', true)
   pressed[e.code] = false
   if (actionKeys[e.code]) $(actionKeys[e.code])?.classList.remove('pressed')
 })
@@ -1234,6 +1327,7 @@ function loop(now) {
       clock = 0
     }
   } else run.w.time += dt
+  view.aimBomb = !!aiming
   view.draw(dt)
   updateHUD(dt)
 }

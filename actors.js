@@ -9,6 +9,21 @@ const material = new T.MeshStandardMaterial({
   metalness: 0.02,
   flatShading: true,
 })
+// A warm edge catches the light when an enemy can engage. Four shared
+// materials let every rig use the same shader while telegraphing independently.
+const alerts = [0x200906, 0x580e05, 0x8b2608, 0xb54810].map((tint) => {
+  const m = material.clone()
+  m.emissive.setHex(tint)
+  m.onBeforeCompile = (shader) => {
+    shader.fragmentShader = shader.fragmentShader.replace(
+      '#include <opaque_fragment>',
+      `float rim = 1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
+       outgoingLight += (vec3(0.77,0.18,0.045) + totalEmissiveRadiance) * rim*rim*rim;
+       #include <opaque_fragment>`,
+    )
+  }
+  return m
+})
 const ink = 0x151530,
   trim = 0x44447a,
   silk = 0x2a2956,
@@ -155,6 +170,43 @@ function part(parent, key, p, draw) {
   return m
 }
 
+// Fitted lacquered shell, brass flanges, vermilion sash, sparking hemp fuse.
+// Stowed and thrown copies share a single baked mesh and material.
+export function powderBomb(root) {
+  return part(root, 'powder-bomb', [0, 0, 0], ({ hull, rod, place, gem }) => {
+    hull(
+      [
+        [-0.22, 0.048, 0.048, coal],
+        [-0.19, 0.115, 0.115, ink],
+        [-0.133, 0.178, 0.178, ink],
+        [-0.066, 0.211, 0.211, gold],
+        [-0.052, 0.224, 0.224, wine],
+        [-0.034, 0.227, 0.227, ruby],
+        [0.04, 0.227, 0.227, fire],
+        [0.055, 0.223, 0.223, gold],
+        [0.068, 0.212, 0.212, 0x272753],
+        [0.14, 0.17, 0.17, 0x3a3b70],
+        [0.19, 0.112, 0.112, trim],
+        [0.216, 0.073, 0.073, gold],
+        [0.228, 0.09, 0.09, ink],
+        [0.265, 0.087, 0.087, sun],
+        [0.278, 0.082, 0.082, gold],
+      ],
+      12,
+    )
+    for (let i = 0; i < 4; i++)
+      place([0, 0, 0], [0, Math.PI * 0.5 * i, 0], () => {
+        gem(sun, 0, 0, 0.225, 0.059, 0.075)
+        gem(wine, 0, 0, 0.229, 0.031, 0.041)
+      })
+    rod(wine, [0, 0.274, 0], [0, 0.285, 0], 0.046)
+    rod(sun, [0, 0.282, 0], [0.011, 0.358, 0], 0.024)
+    rod(gold, [0.008, 0.349, 0], [0.054, 0.41, 0], 0.024)
+    rod(sun, [0.046, 0.402, 0], [0.12, 0.431, 0], 0.023)
+    rod(fire, [0.112, 0.43, 0], [0.148, 0.427, 0], 0.025)
+  })
+}
+
 function ninja(rig) {
   const body = part(rig, 'shinobi', [0, 0, 0], ({ hull, place, oval, plate, rod, gem }) => {
     hull(
@@ -181,12 +233,10 @@ function ninja(rig) {
       [-0.11, 0.47],
     ])
     gem(gold, 0, 0.439, 0.255, 0.098, 0.076)
-    for (const s of both) {
-      oval(silk, [s * 0.308, 0.62, 0], 0.166, 0.15, 0.154)
-      rod(ink, [s * 0.31, 0.64, 0.02], [s * 0.44, 0.4, 0.16], 0.126, 0.09)
-      rod(gold, [s * 0.38, 0.496, 0.107], [s * 0.397, 0.461, 0.13], 0.126)
-      oval(ink, [s * 0.425, 0.414, 0.168], 0.109, 0.114, 0.116, 6)
-    }
+    for (const s of both) oval(silk, [s * 0.308, 0.62, 0], 0.166, 0.15, 0.154)
+    rod(ink, [0.31, 0.64, 0.02], [0.44, 0.4, 0.16], 0.126, 0.09)
+    rod(gold, [0.38, 0.496, 0.107], [0.397, 0.461, 0.13], 0.126)
+    oval(ink, [0.425, 0.414, 0.168], 0.109, 0.114, 0.116, 6)
     // A wrapped scabbard worn diagonally across the spine.
     place([0.02, 0.52, -0.25], [0, 0, 0.93], () => {
       hull(
@@ -304,6 +354,12 @@ function ninja(rig) {
       gem(silver, s * 0.212, 0.181, 0.487, 0.023, 0.027)
     }
   })
+  const arm = part(body, 'throwing-arm', [-0.31, 0.64, 0.02], ({ rod, oval }) => {
+    rod(ink, [0, 0, 0], [-0.13, -0.24, 0.14], 0.126, 0.09)
+    rod(gold, [-0.07, -0.144, 0.087], [-0.087, -0.179, 0.11], 0.126)
+    oval(ink, [-0.115, -0.226, 0.148], 0.109, 0.114, 0.116, 6)
+  })
+  rig.parent.userData.arm = arm
   const legs = both.map((s) =>
     part(rig, 'tabi', [s * 0.15, 0.248, 0], ({ rod, oval }) => {
       rod(ink, [0, 0.042, 0], [0, -0.145, 0.011], 0.129, 0.11)
@@ -420,7 +476,7 @@ function ninja(rig) {
       }
     }
   })
-  return (t, m, a, air = 0, borePitch) => {
+  return (t, m, a, air = 0, borePitch, aiming, toss = 0) => {
     auger.visible = Number.isFinite(borePitch)
     sword.visible = !auger.visible
     const lift = Math.abs(air),
@@ -445,6 +501,12 @@ function ninja(rig) {
       -0.4 * slash,
       -0.98 - 0.13 * step + 1.47 * slash + 0.47 * air,
     )
+    arm.rotation.set(-toss * 1.14, 0, aiming ? -1.73 : -0.86 * toss, 'ZXY')
+    if (aiming || toss) {
+      body.rotation.y += aiming ? -0.13 : 0.55 * toss
+      body.rotation.x += 0.28 * toss
+      scarf.rotation.x += 0.48 * toss
+    }
     if (auger.visible) {
       const down = Math.sin(borePitch),
         strike = Math.sin(Math.PI * Math.min(1, a * 1.28))
@@ -652,10 +714,21 @@ function ogre(rig, boss) {
   if (boss) rig.scale.setScalar(1.324)
   return (t, m, a) => {
     const step = Math.sin(t * (boss ? 8 : 11)) * m,
-      smash = Math.sin(a * Math.PI)
-    body.position.y = 0.096 * Math.abs(step) + 0.012 * (1 + Math.cos(t * 4))
-    body.rotation.set(0.093 * m + 0.136 * smash, 0.151 * step + 0.31 * smash, -0.126 * step)
-    club.rotation.set(0.13 + 1.62 * smash, 0.03, -0.52 + 0.131 * Math.cos(t * 5) + 0.248 * smash)
+      ready = Math.sin(Math.min(1, a / 0.58) * Math.PI * 0.5),
+      strike = Math.max(0, (a - 0.72) / 0.28) ** 2,
+      lift = ready - strike
+    body.position.y = 0.096 * Math.abs(step) + 0.012 * (1 + Math.cos(t * 4)) + 0.08 * lift
+    body.rotation.set(
+      0.093 * m - 0.22 * lift + 0.31 * strike,
+      0.151 * step - 0.35 * lift + 0.42 * strike,
+      -0.126 * step - 0.11 * lift,
+    )
+    club.position.y = 0.406 + 0.35 * lift
+    club.rotation.set(
+      0.13 - 0.76 * lift + 1.69 * strike,
+      0.03,
+      -0.52 + 0.131 * Math.cos(t * 5) + 0.42 * ready,
+    )
   }
 }
 
@@ -733,10 +806,14 @@ function bat(rig) {
     }),
   )
   return (t, m, a) => {
-    const dive = Math.sin(a * Math.PI)
-    body.position.y = 0.858 + 0.106 * Math.sin(6 * t) - 0.201 * dive
-    body.rotation.x = -0.46 + 0.12 * m + 0.287 * dive
-    for (let i = 0; i < 2; i++) wings[i].rotation.z = both[i] * (0.602 * Math.sin(t * (13 + m * 5)) - 0.081)
+    const lift = Math.sin(Math.PI * a),
+      dive = a ** 5
+    body.position.y = 0.858 + 0.106 * Math.sin(6 * t) + 0.29 * lift - 0.13 * dive
+    body.position.z = -0.18 * lift + 0.32 * dive
+    body.rotation.x = -0.46 + 0.12 * m + 0.32 * dive
+    for (let i = 0; i < 2; i++)
+      wings[i].rotation.z =
+        both[i] * (0.602 * Math.sin(t * (13 + m * 5)) * (1 - lift) + 0.93 * lift - 0.081)
   }
 }
 
@@ -803,7 +880,7 @@ function mushroom(rig) {
   })
   return (t, m, a) => {
     const bounce = Math.abs(Math.sin(t * 6)) * m,
-      puff = Math.sin(a * Math.PI)
+      puff = Math.sin(Math.min(1, a / 0.69) * Math.PI * 0.5) - 1.25 * a ** 7
     body.position.y = 0.134 * bounce
     body.scale.set(
       1 + 0.128 * puff,
@@ -827,8 +904,18 @@ export function actor(kind) {
         : kind === 'mushroom'
           ? mushroom(rig)
           : ogre(rig, kind === 'boss')
-  root.userData.animate = (time, move = 0, attack = 0, air = 0, borePitch) =>
-    update(time, move, attack, air, borePitch)
+  root.userData.animate = update
+  if (kind !== 'ninja') {
+    let current = material
+    root.userData.alert = (front, charge) => {
+      const next = front ? alerts[charge > 0 ? Math.min(3, 1 + Math.floor(charge * 3)) : 0] : material
+      if (next === current) return
+      current = next
+      rig.traverse((o) => {
+        if (o.isMesh) o.material = next
+      })
+    }
+  }
   update(0, 0, 0)
   return root
 }

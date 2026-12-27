@@ -1,5 +1,7 @@
-import { generate, attach, BOTTOM, resetBody } from './world.js?v=4'
-import { moveBody, ray, clear } from './motion.js?v=4'
+import { bombs } from './bomb.js?v=5'
+import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=5'
+import { generate, attach, BOTTOM, resetBody } from './world.js?v=5'
+import { moveBody, ray, clear } from './motion.js?v=5'
 export const TAU = Math.PI * 2
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -115,6 +117,7 @@ export class Run {
     this.w = world
     this.emit = emit
     this.land = attach(world)
+    this.attacker = null
     this.refresh()
   }
   refresh() {
@@ -193,6 +196,7 @@ export class Run {
     )
     p.hp = Math.max(0, p.hp - n)
     p.inv = 0.68
+    this.w.rest = Math.max(this.w.rest || 0, 0.62)
     p.hit = 0.18
     this.emit('hurt', p, n)
   }
@@ -298,7 +302,7 @@ export class Run {
       a = b = { x: target.x, y: target.y, z: target.z }
       p.ang = Math.atan2(b.x - p.x, b.z - p.z)
       d.pitch = Math.atan2(p.y + 0.84 - b.y, Math.hypot(b.x - p.x, b.z - p.z))
-      r = 1.01
+      r = 1.24
     } else if (mode === 'down') {
       a.y = p.y + 0.04
       b = advance(1.12)
@@ -367,7 +371,7 @@ export class Run {
   throwStone() {
     const { p, enemies } = this.w
     const target = enemies
-      .filter((e) => e.hp > 0 && dist(e, p) < 12 && clear(this.land, p, e))
+      .filter((e) => e.hp > 0 && dist(e, p) < 12 && visible(this, e))
       .sort((a, b) => dist(a, p) - dist(b, p))[0]
     const a = target ? Math.atan2(target.x - p.x, target.z - p.z) : Math.PI - this.w.yaw
     const b = target
@@ -414,9 +418,8 @@ export class Run {
         this.emit('blast', enemy, 2.25)
       }
       if (q) {
-        this.breakRock(q, q, 2.18, 3)
         this.emit('smash', q, 2.25)
-        this.emit('text', q, '岩砕', '#ffe490')
+        this.emit('text', q, '激突', '#ffe490')
       }
       if (q || enemy) this.hurt(e, this.s.atk * 0.88)
       e.vy = 1
@@ -432,23 +435,17 @@ export class Run {
     const { p, enemies } = this.w,
       { range, delay, atk, crit, mod } = this.s
     const target = enemies
-      .filter((e) => e.hp > 0 && dist(p, e) < range + 0.45 && clear(this.land, p, e))
+      .filter((e) => e.hp > 0 && dist(p, e) < range + 0.45 && visible(this, e))
       .sort((a, b) => dist(p, a) - dist(p, b))[0]
     if (target) p.ang = Math.atan2(target.x - p.x, target.z - p.z)
     p.combo = (p.combo % 3) + 1
     p.cd = delay * (p.combo === 3 ? 1.32 : 1)
-    p.swing = 0.235
+    p.swing = p.strike = 0.235
     const spin = p.combo === 3,
       sx = Math.sin(p.ang),
       sz = Math.cos(p.ang)
     this.emit('slash', p, spin, range)
     if (p.shards > 0) this.throwStone()
-    // The katana's finishing arc also shears through nearby banks.
-    if (spin) {
-      const a = { x: p.x + sx * 1.36 - sz * 1.5, y: p.y + 0.76, z: p.z + sz * 1.36 + sx * 1.5 }
-      const b = { x: p.x + sx * 1.36 + sz * 1.5, y: p.y + 0.76, z: p.z + sz * 1.36 - sx * 1.5 }
-      this.breakRock(a, b, 1.13, 2, p.y - 0.08, true)
-    }
     let hits = 0
     for (const e of enemies) {
       const d = dist(p, e)
@@ -489,6 +486,7 @@ export class Run {
       vx: Math.sin(a) * speed,
       vz: Math.cos(a) * speed,
       friendly,
+      origin: friendly ? undefined : { x: q.x, y: q.y, z: q.z, kind: q.kind },
       power,
       life: 2.4,
     })
@@ -524,7 +522,7 @@ export class Run {
     this.emit('gate', this.w.gate)
   }
 
-  foe(e, dt) {
+  foe(e, dt, prepared = false) {
     if (e.flight) {
       this.fly(e, dt)
       return
@@ -545,10 +543,13 @@ export class Run {
     let dx = 0,
       dz = 0,
       jump = false
-    const view = d < (boss ? 22 : bat ? 12 : 10) && clear(this.land, e, p)
-    if (view) e.alert = 2
-    else e.alert = Math.max(0, (e.alert || 0) - dt)
-    if (e.stun <= 0 && e.alert > 0) {
+    if (!prepared) {
+      e.front = d < (boss ? 22 : bat ? 12 : 10) && visible(this, e)
+      if (!e.front) cancel(e)
+    }
+    const view = e.front
+    e.alert = view ? 1 : 0
+    if (e.stun <= 0 && view && e.advance !== false) {
       if (e.echo && (e.echo.delay -= dt) <= 0) {
         this.volley(e, e.echo.pattern, e.echo.angle, true)
         e.echo = null
@@ -556,6 +557,8 @@ export class Run {
       if (e.wind > 0) {
         e.wind -= dt
         if (e.wind <= 0) {
+          e.wind = 0
+          this.w.rest = boss ? 0.46 : ranged ? 0.84 : 0.4
           e.cd = boss ? (rage ? 0.72 : 1.14) : ranged ? 1.78 : elite ? 0.82 : 1
           if (ranged) {
             this.shoot(e, e.ang, false, e.elite ? 16 : 11)
@@ -566,17 +569,17 @@ export class Run {
               this.damage((boss ? 24 : bat ? 8 : 12) * (e.elite ? 1.4 : 1))
             if (boss) {
               this.bossSmash(e)
-              const smash = { x: e.x + Math.sin(e.ang) * 2.8, y: e.y - 0.3, z: e.z + Math.cos(e.ang) * 2.8 }
-              this.breakRock(smash, smash, 1.85, 3, -35, true)
             }
           }
         }
       } else {
         e.ang = Math.atan2(p.x - e.x, p.z - e.z)
-        if (view && d < (boss ? 3.35 : ranged ? 8 : elite ? 2.05 : 1.66) && e.cd <= 0) {
-          e.duration = e.wind = boss ? 0.85 : ranged ? 0.57 : 0.48
+        if (this.attacker === e && d < reach(this.w, e) && e.cd <= 0) {
+          e.duration = e.wind = boss ? 0.96 : ranged ? 0.8 : 0.68
+          e.queue = 0
+          this.emit('warn', e)
           e.radius = boss ? (rage ? 4.45 : 3.95) : ranged ? 0.84 : elite ? 2.45 : 2.08
-        } else if (d > (boss ? 1.7 : ranged ? 4 : 1.03)) {
+        } else if (d > (boss ? 2.35 : ranged ? 5.45 : 1.38)) {
           const speed =
             (boss ? 2.6 + pressure(this.w.d) : bat ? 2.9 : ranged ? 1.5 : 2.1) * (e.elite ? 1.18 : 1)
           dx = Math.sin(e.ang) * speed
@@ -605,7 +608,16 @@ export class Run {
         e.walk = 0
       }
     }
-    if (bat && d < 13 && e.alert > 0)
+    // Don't walk off a newly blasted ledge. Removing the ground directly
+    // under a foe still sends it tumbling.
+    if (!boss && !bat && e.grounded && (dx || dz)) {
+      const step = 0.6 / Math.max(0.1, Math.hypot(dx, dz))
+      if (this.land.surface(e.x + dx * step, e.z + dz * step, e.y + 1) < e.y - 1.65) {
+        dx = dz = e.walk = 0
+        jump = false
+      }
+    }
+    if (bat && d < 13 && e.alert > 0 && e.advance)
       e.vy = clamp((p.y + 0.38 + Math.sin(this.w.time * 2) * 0.45 - e.y) * 3, -4, 4) + dt * 30
     moveBody(this.land, e, dt, dx, dz, jump)
     if (e.y < BOTTOM - 1) this.hurt(e, e.hp)
@@ -615,6 +627,14 @@ export class Run {
       { p, enemies, drops, shots } = w,
       s = this.s
     w.time += dt
+    p.strike = Math.max(0, (p.strike || 0) - dt)
+    // Combat wins when two thumbs or keys overlap. Only an explicit throw
+    // or a deliberate mining action may ever edit the density field.
+    if (input.attack || input.spell || input.dash || p.strike || p.dash) {
+      input = { ...input, down: false, dig: false, up: false, target: null }
+      p.boring = 0
+      w.diving = false
+    }
     p.boreTime = Math.max(0, p.boreTime - dt)
     p.boring = Math.max(0, p.boring - dt)
     if (input.jump || !(input.down || input.dig || input.up)) p.boreTime = 0
@@ -661,8 +681,6 @@ export class Run {
           }
         }
 
-      const center = { x: p.x, y: p.y + 0.9, z: p.z }
-      this.breakRock(center, center, 3.15, 3, -35, true)
       for (const e of enemies) if (dist(p, e) < 6.8) this.launch(e, p, 18)
     }
     let dx = input.x * 6.1,
@@ -671,12 +689,6 @@ export class Run {
       dx = Math.sin(p.dir) * 23
       dz = Math.cos(p.dir) * 23
       p.vy = 0
-      const a = { x: p.x, y: p.y + 0.85, z: p.z }
-      const b = { x: a.x + dx * 0.061, y: a.y, z: a.z + dz * 0.061 }
-      if (!p.dig) {
-        this.breakRock(a, b, 1.18, 3, p.y - 0.045)
-        p.dig = 0.062
-      }
       for (const e of enemies)
         if (!e.tag && dist(e, p) < 1.7) {
           e.tag = true
@@ -752,15 +764,16 @@ export class Run {
         this.loot(Math.random() < 0.25 ? 3 : 2)
       }
     }
-    for (const e of enemies) this.foe(e, dt)
+    bombs(this, dt, input.bomb)
+    direct(this, dt)
+    for (const e of enemies) this.foe(e, dt, true)
     for (let j = shots.length - 1; j >= 0; j--) {
       const q = shots[j]
       q.life -= dt
       q.x += q.vx * dt
       q.y += q.vy * dt
       q.z += q.vz * dt
-      if (this.land.get(q.x, q.y, q.z) || q.life <= 0) {
-        if (q.shard && q.life > 0) this.breakRock(q, q, 1.02, 2, -35, true)
+      if (this.land.get(q.x, q.y, q.z) || q.life <= 0 || !safeShot(this, q)) {
         shots.splice(j, 1)
         continue
       }

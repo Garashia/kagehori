@@ -50,6 +50,9 @@ const cooldown = {
   burst: 0.21,
   shard: 0.09,
   sail: 0.25,
+  warn: 0.25,
+  toss: 0.25,
+  boom: 0.16,
 }
 const hz = (n) => 293.665 * 2 ** (n / 12)
 const beat = 30 / 112
@@ -194,6 +197,35 @@ function effect(event) {
       note(t + i * delay, strings, p * 2, p * 2, 0.23, v * 0.33)
     })
   switch (event) {
+    case 'warn':
+      // A short wooden double strike, distinct from the melodic pickup cues.
+      for (const [offset, pitch] of [
+        [0, 740],
+        [0.084, 1075],
+      ]) {
+        note(t + offset, 'triangle', pitch * 1.09, pitch, 0.116, 0.17, mix, 0.002)
+        note(t + offset, 'sine', pitch * 1.78, pitch * 1.68, 0.172, 0.095)
+        note(t + offset, 'air', 4600, 1850, 0.052, 0.19, mix, 0.001)
+      }
+      break
+    case 'toss':
+      note(t, 'air', 460, 4800, 0.194, 0.47, mix, 0.021)
+      note(t, 'triangle', 180, 62, 0.127, 0.18)
+      note(t + 0.029, 'sine', 565, 1290, 0.188, 0.11, mix, 0.019)
+      note(t + 0.126, 'sine', 1090, 760, 0.211, 0.067, mix, 0.023)
+      note(t + 0.057, 'air', 5800, 3200, 0.31, 0.24)
+      break
+    case 'boom':
+      // Crack, descending body, and a softer roll as the earth breaks apart.
+      note(t, 'air', 4910 * r, 390, 0.166, 0.61, mix, 0.001)
+      note(t, 'triangle', 231 * r, 55, 0.262, 0.29, mix, 0.002)
+      note(t + 0.009, 'sine', 112, 34, 0.68, 0.52)
+      note(t + 0.013, 'air', 570, 94, 0.86, 0.84, mix, 0.013)
+      note(t + 0.065, 'air', 1780, 180, 0.57, 0.48, mix, 0.041)
+      for (const delay of [0.114, 0.163, 0.25, 0.33]) {
+        note(t + delay, 'air', 1200 + Math.random() * 1950, 192, 0.156, 0.16, mix, 0.002)
+      }
+      break
     case 'ui':
       note(t, strings, 680, 530, 0.15, 0.105)
       break

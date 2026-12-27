@@ -1,13 +1,13 @@
-import { section } from './cutaway.js?v=4'
-import { flair } from './flair.js?v=4'
-import { landscape } from './land.js?v=4'
-import { garden } from './garden.js?v=4'
-import { ray } from './motion.js?v=4'
-import { sky, horizon } from './sky.js?v=4'
-import { SoftwareView } from './software.js?v=4'
+import { section } from './cutaway.js?v=5'
+import { flair } from './flair.js?v=5'
+import { landscape } from './land.js?v=5'
+import { garden } from './garden.js?v=5'
+import { ray } from './motion.js?v=5'
+import { sky, horizon } from './sky.js?v=5'
+import { SoftwareView } from './software.js?v=5'
 import * as T from 'three'
-import { actor } from './actors.js?v=4'
-import { zone, dist, TAU, clamp } from './core.js?v=4'
+import { actor, powderBomb } from './actors.js?v=5'
+import { zone, dist, TAU, clamp } from './core.js?v=5'
 
 const C = (c) => new T.Color(c),
   rand = Math.random
@@ -106,6 +106,20 @@ function shadow(root, size = 1.8) {
   a.rotation.x = -Math.PI / 2
   return a
 }
+// Paint the warning on the same ground the player stands on, including
+// fresh craters. A single flat decal disappears into even a modest slope.
+function groundWarning(mesh, radius, pos, terrain) {
+  const vertices = mesh.geometry.attributes.position
+  mesh.scale.set(radius, radius, 1)
+  for (let j = 0; j < vertices.count; j++) {
+    const x = pos.x + radius * vertices.getX(j),
+      z = pos.z - radius * vertices.getY(j)
+    const ground = terrain.surface(x, z, pos.y + 0.28)
+    vertices.setZ(j, clamp(ground - pos.y, -1.53, 1.53))
+  }
+  vertices.needsUpdate = true
+  mesh.geometry.computeBoundingSphere()
+}
 function glow(root, color, x, y, z, size, o = 0.55) {
   const a = new T.Sprite(
     new T.SpriteMaterial({
@@ -121,6 +135,26 @@ function glow(root, color, x, y, z, size, o = 0.55) {
   a.position.set(x, y, z)
   root.add(a)
   return a
+}
+function litBomb(parent) {
+  const shell = powderBomb(parent)
+  const spark = mesh(shell, geos.gem, mat(0xffffb2, false), 0.148, 0.427, 0, 0.051)
+  const flare = glow(shell, 0xff9225, 0.148, 0.427, 0, 0.86, 0.87)
+  const embers = []
+  for (let i = 0; i < 4; i++) embers.push(mesh(shell, geos.gem, mat(i % 2 ? 0xff9127 : 0xffea58, false)))
+  shell.flicker = (time) => {
+    spark.scale.setScalar(0.036 + 0.023 * Math.abs(Math.sin(time * 33)))
+    flare.material.opacity = 0.81 + 0.16 * Math.cos(time * 21)
+    for (let j = 0; j < embers.length; j++) {
+      const a = time * 2.3 + j * 1.87,
+        k = (time * 6 + j * 0.25) % 1
+      const bit = embers[j]
+      bit.position.set(0.148 + 0.19 * k * Math.cos(a), 0.427 + 0.18 * k, 0.2 * k * Math.sin(a))
+      bit.rotation.set(0.65 * Math.sin(a), 0, -0.97 * Math.cos(a))
+      bit.scale.set(0.017 * (1 - k), 0.065 * (1 - k), 0.017 * (1 - k))
+    }
+  }
+  return shell
 }
 function cleanup(obj) {
   obj.traverse((a) => {
@@ -332,6 +366,9 @@ export class View {
     this.w = w
     this.entities = new Map()
     this.fx = []
+    this.toss = 0
+    this.shoulder = 0
+    this.duel = 0
     this.shake = 0
     this.biome = zone(w.d)
     this.sky = sky(this.biome)
@@ -359,6 +396,9 @@ export class View {
     sc.add(this.rim)
     this.lamp = new T.PointLight(0xffc589, 12, 9, 1.52)
     sc.add(this.lamp)
+    // Keep one flash light ready so a blast doesn't rebuild shaders mid-frame.
+    this.flash = new T.PointLight(0xff7621, 0, 7, 1.6)
+    sc.add(this.flash)
     this.terrain = landscape(w, w.land)
     sc.add(this.terrain.group)
     // A circular cutaway follows the hero inside rock. Let the camera cross
@@ -454,13 +494,16 @@ export class View {
     this.dust.userData.dispose = true
     sc.add(this.dust)
   }
-  add(q) {
+  add(q, bomb) {
     const g = new T.Group(),
       hero = q === this.w.p,
       kind = hero ? 'ninja' : q.kind
     this.scene.add(g)
     this.entities.set(q, g)
-    if (q.friendly != null) {
+    if (bomb) {
+      g.bomb = litBomb(g)
+      g.rotation.y = Math.atan2(-q.vx, -q.vz)
+    } else if (q.friendly != null) {
       const c = q.shard ? 0xffc660 : q.friendly ? 0x7eeaff : 0xf536fe
       mesh(g, geos.gem, mat(c, false), 0, 0, 0, 0.22)
       glow(g, c, 0, 0, 0, 1.44)
@@ -480,10 +523,11 @@ export class View {
           g.shards.push(chunk)
         }
       } else {
-        g.warning = ring(g, 1, 0xff3928, 1, 0.066)
+        g.warning = ring(g, 1, 0xff4837, 1, 0.054)
+        g.warning.position.y = 0.085
         g.warnGlow = mesh(
           g,
-          new T.CircleGeometry(1, 40),
+          new T.RingGeometry(0, 1, 36, 7),
           new T.MeshBasicMaterial({
             color: 0xfe351b,
             transparent: true,
@@ -492,11 +536,15 @@ export class View {
             side: T.DoubleSide,
           }),
           0,
-          0.03,
+          0.069,
           0,
         )
         g.warnGlow.rotation.x = -Math.PI / 2
         g.warnGlow.userData.dispose = true
+        if (kind === 'mushroom') {
+          g.charge = mesh(g, geos.gem, mat(0xff97ff, false))
+          g.chargeLight = glow(g, 0xd910ff, 0, 0, 0, 1.6, 0.93)
+        }
         if (q.elite) ring(g, 0.94, 0xb96cff, 0.75, 0.076)
       }
     } else {
@@ -531,6 +579,10 @@ export class View {
     if (!hit || dist(p, hit) > 8.5) return null
     return ray(w.land, p.x, p.y + 0.87, p.z, hit.x - p.x, hit.y - p.y - 0.87, hit.z - p.z, 9)
   }
+  handPoint() {
+    const prop = this.entities.get(this.w.p)?.held
+    return prop?.visible ? this.project(prop.getWorldPosition(zero), 0) : null
+  }
   project(q, height = 1.72) {
     const v = zero.set(q.x, q.y + height, q.z).project(this.camera)
     if (v.z > 1 || v.z < -1) return [-1000, -1000]
@@ -558,6 +610,56 @@ export class View {
           o.position.set(x + u * t, y + 0.36 + t * h - t * t * 14, z + b * t)
           o.rotation.set(k * 7, a, k * 4)
           o.scale.setScalar((1 - k) * 0.18 * power)
+        })
+      }
+    }
+    if (name === 'toss') this.toss = 0.31
+    if (name === 'boom') {
+      const r = v || 3.25
+      this.shake = Math.max(this.shake, 0.175)
+      this.flash.position.set(x, y + 0.49, z)
+      this.flash.intensity = 85
+      const bloom = glow(this.scene, 0xffb21b, x, y, z, r * 2, 0.85)
+      add(bloom, 0.36, (o, t, k) => {
+        o.position.y = y + 0.48
+        o.scale.setScalar(r * (2.5 + k * 1.8))
+        o.material.opacity = 1 - k
+      })
+      // A horizontal shockwave reads on soil; a second arc faces the player
+      // when the explosion strikes a vertical surface.
+      for (let j = 0; j < 2; j++) {
+        const wave = ring(this.scene, 1, j ? 0xff7121 : 0xffe476, 1, j ? 0.036 : 0.078)
+        if (j) wave.quaternion.copy(this.camera.quaternion)
+        add(wave, 0.42 + j * 0.05, (o, t, k) => {
+          o.position.y = y + 0.16 + 0.28 * k
+          o.scale.setScalar(r * Math.sqrt(k) * (j ? 1 : 1.22))
+          o.material.opacity = (1 - k) ** 1.4
+        })
+      }
+      const jets = this.software ? 9 : 15
+      for (let i = 0; i < jets; i++) {
+        const a = (TAU * (i + rand() * 0.4)) / jets,
+          speed = r * (0.72 + rand() * 0.68)
+        const rise = 1.5 + rand() * 8
+        const spark = mesh(this.scene, geos.gem, mat(i % 3 ? 0xffde54 : 0xff7b0d, false))
+        add(spark, 0.33 + rand() * 0.28, (o, t, k) => {
+          const d = speed * (1 - (1 - k) ** 2)
+          o.position.set(x + d * Math.sin(a), y + 0.32 + t * rise - 9 * t * t, z + d * Math.cos(a))
+          o.rotation.set(Math.atan2(18 * t - rise, speed * 4 * (1 - k)), a, 0, 'YXZ')
+          const width = 0.066 * (1 - k)
+          o.scale.set(width, width, width * (5.4 - 3 * k))
+        })
+      }
+      for (let j = 0; j < 7; j++) {
+        const a = (TAU * j) / 7,
+          size = r * (0.16 + rand() * 0.135)
+        const fire = mesh(this.scene, geos.chip, mat(0xffef7f, false))
+        add(fire, 0.36 + rand() * 0.19, (o, t, k) => {
+          const d = (0.04 + 0.56 * k) * r
+          o.position.set(x + d * Math.sin(a), y + 0.23 + ((j % 3) + 2) * k * 0.67, z + d * Math.cos(a))
+          o.rotation.set(a + 0.7 * k, a, 2 * k)
+          o.scale.setScalar(size * (1 - k * k))
+          o.material = k < 0.27 ? mat(0xffeb7b, false) : k < 0.55 ? mat(0xff7926, false) : mat(0x6d485b)
         })
       }
     }
@@ -650,22 +752,26 @@ export class View {
     }
   }
   draw(dt) {
-    const { p, gate, enemies, drops, shots, time, open } = this.w
-    const live = new Set([p, ...enemies, ...drops, ...shots])
+    const { p, gate, enemies, drops, shots, time, open, bombs = [] } = this.w
+    const live = new Set([p, ...enemies, ...drops, ...shots, ...bombs])
+    this.flash.intensity *= Math.exp(-dt * 8.8)
+    if (this.flash.intensity < 0.01) this.flash.intensity = 0
+    if (this.software) this.flash.visible = this.flash.intensity > 0
+    this.toss = Math.max(0, this.toss - dt)
     for (const [q, g] of this.entities)
       if (!live.has(q)) {
         cleanup(g)
         this.entities.delete(q)
       }
     for (const q of live) {
-      const g = this.entities.get(q) || this.add(q)
+      const g = this.entities.get(q) || this.add(q, bombs.includes(q))
       g.visible = dist(q, p) < (this.software ? 22 : 30) && Math.abs(q.y - p.y) < (this.software ? 13 : 21)
       if (!g.visible) continue
       g.position.set(q.x, q.y - (q.stepLift || 0) * 0.52, q.z)
       if (g.body) {
         const a = g.body,
           hero = q === p
-        const delta = (q.dash ? q.dir : q.ang) - a.rotation.y
+        const delta = (hero && this.aimBomb ? Math.PI - this.w.yaw : q.dash ? q.dir : q.ang) - a.rotation.y
         a.rotation.y +=
           Math.atan2(Math.sin(delta), Math.cos(delta)) * (hero && p.swing > 0 ? 1 : clamp(dt * 24, 0, 1))
         const size = hero ? 1 : q.elite ? 1.17 : 1
@@ -683,6 +789,8 @@ export class View {
               : 0,
           q.grounded ? 0 : q.vy > 0 ? 1 : -1,
           hero && p.boring > 0 ? p.borePitch : undefined,
+          hero && this.aimBomb,
+          hero ? Math.sin((this.toss / 0.31) * Math.PI) : 0,
         )
         const ground = this.w.land.surface(q.x, q.z, q.y + 0.13)
         const t = this.w.land
@@ -694,6 +802,15 @@ export class View {
         g.blob.position.y = ground + 0.024 - g.position.y
         g.blob.visible = ground > -33 && q.y - ground < 10
         if (hero) {
+          if (this.aimBomb && !g.held) {
+            g.held = litBomb(a.userData.arm)
+            g.held.position.set(-0.28, -0.47, 0.12)
+            g.held.rotation.z = 2.14
+          }
+          if (g.held) {
+            g.held.visible = !!this.aimBomb
+            if (g.held.visible) g.held.flicker(time)
+          }
           for (let j = 0; j < 3; j++) {
             const a = time * 2.95 + j * 2.094
             g.shards[j].visible = p.shards > j
@@ -712,12 +829,30 @@ export class View {
         } else {
           a.rotation.x = q.flight ? (q.flight.t - 0.56) * 16 : 0
           if (q.flight) a.position.y = 0.72
-          g.warning.visible = g.warnGlow.visible = q.wind > 0
-          if (q.wind > 0) {
-            g.warning.scale.setScalar(q.radius)
-            g.warnGlow.scale.setScalar(q.radius * (1 - q.wind / q.duration))
+          const charging = q.wind > 0 && q.front && !q.flight
+          const charge = charging ? clamp(1 - q.wind / q.duration, 0.001, 1) : 0
+          a.userData.alert(q.front && !q.flight, charge)
+          if (g.charge) {
+            g.chargeLight.visible = g.charge.visible = !!charging
+            if (charging) {
+              g.charge.position.set(0.55 * Math.sin(q.ang), 0.56, 0.55 * Math.cos(q.ang))
+              g.chargeLight.position.copy(g.charge.position)
+              g.chargeLight.scale.setScalar(0.5 + 1.4 * charge)
+              g.charge.scale.setScalar(0.048 + 0.21 * charge)
+              g.charge.rotation.set(0, time * 8, time * 4)
+            }
+          }
+          g.warning.visible = g.warnGlow.visible = !!charging && !g.charge
+          if (g.warning.visible) {
+            groundWarning(g.warning, q.radius, g.position, t)
+            groundWarning(g.warnGlow, q.radius * charge, g.position, t)
+            g.warnGlow.material.opacity = 0.13 + 0.23 * charge
+            g.warning.material.color.setHex(charge > 0.77 ? 0xffdf6f : 0xff4837)
           }
         }
+      } else if (g.bomb) {
+        g.bomb.rotation.set(-0.17 + (q.life - 1.4) * 4, 0.5 * time, 0.38, 'ZXY')
+        g.bomb.flicker(time)
       } else if (g.item) {
         const jade = q.kind === 'jade'
         g.item.rotation.x = jade ? -0.22 : 0
@@ -768,10 +903,33 @@ export class View {
     const rise = !p.grounded && p.vy > 1 && w.pitch > 0.15 && !w.looking ? 0.14 : 0
     const target = diving ? 1.02 : p.vy < -14 && !w.looking ? 0.97 : w.pitch + rise
     this.pitchSmooth += (target - this.pitchSmooth) * (1 - Math.exp(-dt * (w.looking ? 24 : 9)))
-    const b = dt ? this.pitchSmooth : w.pitch
-    const ux = -Math.sin(a) * Math.cos(b),
-      uy = Math.sin(b),
-      uz = Math.cos(a) * Math.cos(b)
+    // Raise the view and swing over the right shoulder so the reticle
+    // doesn't sit on the ninja's head. Preserve the throw's actual angle.
+    this.shoulder += ((this.aimBomb ? 1 : 0) - this.shoulder) * (1 - Math.exp(-dt * 17))
+    if (this.title || !dt || this.shoulder < 0.001) this.shoulder = 0
+    // Reveal close enemies above the hood, without fighting the player's
+    // camera when aiming a throw, looking around or actively burrowing.
+    let closeFight = 0
+    if (!this.title && !diving && !p.boring && !this.aimBomb && !w.looking) {
+      for (const e of enemies)
+        if (e.front && e.hp > 0 && !e.flight) {
+          const d = dist(e, p)
+          closeFight = Math.max(closeFight, clamp((5 - d) / 3, 0, 1))
+        }
+      closeFight *= clamp(1 - Math.abs(w.pitch - 0.312) * 1.6, 0, 1)
+    }
+    this.duel += (closeFight - this.duel) * (1 - Math.exp(-dt * (closeFight > this.duel ? 8 : 5)))
+    if (this.title || this.duel < 0.001) this.duel = 0
+    const shoulder = this.shoulder,
+      angle = 0.325 * shoulder
+    const b = clamp(
+      (dt ? this.pitchSmooth : w.pitch) + 0.34 * shoulder + 0.72 * this.duel * (1 - shoulder),
+      -1.45,
+      1.48,
+    )
+    const ux = -Math.sin(a) * Math.cos(b) * Math.cos(angle) + Math.cos(a) * Math.sin(angle),
+      uy = Math.sin(b) * Math.cos(angle),
+      uz = Math.cos(a) * Math.cos(b) * Math.cos(angle) + Math.sin(a) * Math.sin(angle)
     this.focusY = dt ? p.y + clamp((this.focusY - p.y) * Math.exp(-dt * 19), -0.23, 0.23) : p.y
     const x = p.x,
       y = this.focusY + 1.02,
@@ -786,8 +944,14 @@ export class View {
     else if (!dt) this.entities.get(p).body.rotation.y = p.ang
     const shake = this.shake * (rand() - 0.5)
     this.camera.position.set(x + ux * d + shake, y + uy * d + shake, z + uz * d)
-    const look = b - (title ? (portrait ? 0.005 : 0.047) : 0.098)
+    const look =
+      b -
+      (title ? (portrait ? 0.005 : 0.047) : 0.098 + 0.049 * shoulder + 0.063 * this.duel * (1 - shoulder))
     this.camera.rotation.set(-look, -a, 0, 'YXZ')
+    if (shoulder) {
+      this.camera.rotateY(0.168 * shoulder)
+      this.camera.rotateZ(clamp(Math.atan(Math.tan(look) * Math.sin(0.168 * shoulder)), -0.154, 0.154))
+    }
     this.camera.updateMatrixWorld()
     const hit = ray(land, p.x, p.y + 0.92, p.z, ux, uy, uz, d + 0.18)
     const roof = ray(land, p.x, p.y + 0.89, p.z, 0, 1, 0, 4.1)
@@ -799,6 +963,27 @@ export class View {
     this.section(this.camera, this.lens.value, changed, p)
     this.cameraDistance = d
     this.entities.get(p).visible = true
+    // Avoid a close, inactive enemy filling the screen as the camera rotates
+    // past it. The small hysteresis prevents popping at the edge of the ninja.
+    for (const e of enemies) {
+      const g = this.entities.get(e)
+      if (!g.visible || e.front || e.flight) {
+        g.occluding = false
+        continue
+      }
+      const dx = e.x - x,
+        dy = e.y + (e.kind === 'boss' ? 1.12 : 0.78) - y,
+        dz = e.z - z
+      const along = dx * ux + dy * uy + dz * uz
+      const radius = (e.kind === 'boss' ? 1.65 : 1.06) + (g.occluding ? 0.18 : 0)
+      const behind = dz * Math.cos(a) - dx * Math.sin(a) > 0.15
+      g.occluding =
+        (behind && Math.hypot(dx, dz) < (g.occluding ? 3.9 : 3.6)) ||
+        (along > 0.24 &&
+          along < d + radius &&
+          Math.hypot(dx - ux * along, dy - uy * along, dz - uz * along) < radius)
+      if (g.occluding) g.visible = false
+    }
     for (const plant of this.green.children) {
       const v = plant.position
       const size = ['maple', 'sakura', 'pine'].includes(plant.name) ? 6 : plant.name === 'flag' ? 3 : 1

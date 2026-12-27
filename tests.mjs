@@ -247,7 +247,7 @@ test('mining stores three shards, a slash spends one and damages a distant enemy
   assert.equal(r.w.shots.length, 0)
 })
 
-test('a shard striking a wall leaves a new cut at the impact point', () => {
+test('a shard stops at the wall without chipping it', () => {
   const r = arena(1, (x, y, z) => Math.max(-y, -z - 3.7))
   r.w.p.shards = 1
   r.w.pitch = 0
@@ -256,8 +256,8 @@ test('a shard striking a wall leaves a new cut at the impact point', () => {
   assert.ok(r.land.get(0, 0.82, -4))
   for (let i = 0; i < 24; i++) r.step(dt, still)
   assert.equal(r.w.shots.length, 0)
-  assert.ok(!r.land.get(0, 0.82, -4))
-  assert.ok(r.w.strokes.length > 0)
+  assert.ok(r.land.get(0, 0.82, -4))
+  assert.equal(r.w.strokes.length, 0)
 })
 
 test('zero-energy shaft mining permits returning to intact ground or starting a new island', (t) => {
@@ -406,6 +406,7 @@ test('later boss patterns differ, and delayed volleys survive serialization', ()
     const boss = w.enemies.find((e) => e.kind === 'boss')
     w.enemies = [boss]
     Object.assign(w.p, { x: 0, y: boss.y, z: -7.5 })
+    w.yaw = Math.PI // Face the boss at z = -6 for its volley.
     boss.wind = dt * 0.5
     boss.radius = 3.95
     const r = load(w)
@@ -429,12 +430,13 @@ test('elite mushrooms use triple shots from floor four, bosses resist spell inte
     const w = world(d, 44)
     const boss = w.enemies.find((e) => e.kind === 'boss')
     const mushroom = {
-      ...enemy(2, boss.y, -6, 'mushroom'),
+      ...enemy(0.7, boss.y, -6, 'mushroom'),
       elite: true,
       wind: dt / 2,
     }
     w.enemies = [boss]
     Object.assign(w.p, { x: 0, y: boss.y, z: -7.5 })
+    w.yaw = Math.PI // Face the boss at z = -6 for its volley.
     const r = load(w)
     r.foe(mushroom, dt)
     assert.equal(w.shots.length, d === 3 ? 1 : 3)
@@ -506,7 +508,7 @@ test('ordinary strikes and hostile shots respect cover until a tunnel opens', (t
   assert.equal(p.hp, 90)
 })
 
-test('the third strike launches a foe and the impact shatters a bank', (t) => {
+test('the third strike causes impact damage without eroding the bank', (t) => {
   deterministic(t)
   const r = arena(1, (x, y, z) => Math.max(-y, -z - 5))
   const e = enemy(0, 0, -1)
@@ -519,8 +521,9 @@ test('the third strike launches a foe and the impact shatters a bank', (t) => {
   assert.ok(r.land.get(0, 1, -5.4))
   for (let i = 0; i < 40 && e.flight; i++) r.foe(e, dt)
   assert.ok(!e.flight && e.hp < hp)
-  assert.ok(!r.land.get(0, 1, -5.4))
-  assert.ok(r.w.strokes.length > cuts)
+  assert.ok(r.land.get(0, 1, -5.4))
+  assert.equal(r.w.strokes.length, 0)
+  assert.equal(cuts, 0)
 })
 
 test('airborne enemies can knock others back but cannot launch a boss', () => {
@@ -601,7 +604,7 @@ test('a new ninja mines two islands, crosses the ravine and defeats the first bo
   for (let d = 1; d <= 2; d++) {
     let out
     for (let j = 0; j < 720; j++) {
-      out = r.step(dt, { ...still, down: true, attack: true })
+      out = r.step(dt, { ...still, down: true })
       if (out === 'choice') claimChoice(r)
       if (out === 'descend' || out === 'dead') break
     }
@@ -619,6 +622,7 @@ test('a new ninja mines two islands, crosses the ravine and defeats the first bo
   const before = legendary()
   approach(r, 0, -6, true, true)
   for (let i = 0; i < 800 && !r.w.open; i++) {
+    r.w.yaw = Math.atan2(boss.x - p.x, p.z - boss.z)
     const d = Math.hypot(boss.x - p.x, boss.z - p.z),
       gain = d > 1.6 ? 1 / d : 0
     const out = r.step(dt, {
@@ -669,4 +673,131 @@ test('mixed controls and frame rates preserve game state bounds', (t) => {
       if (outcome === 'dead' || outcome === 'descend') break
     }
   }
+})
+
+test('repeated slashes, ninjutsu and dashes never excavate, even with accidental simultaneous taps', () => {
+  const r = arena(1, (x, y, z) => Math.max(-y, -z - 1.3))
+  const p = r.w.p
+  p.shards = 3
+  const before = r.land.field.slice()
+  for (let j = 0; j < 160; j++)
+    r.step(dt, {
+      ...still,
+      attack: true,
+      spell: j === 0,
+      dash: j === 55,
+      down: true,
+      dig: true,
+      target: xyz(0, 0, -1),
+    })
+  assert.equal(p.dug, 0)
+  assert.equal(r.w.strokes.length, 0)
+  assert.deepEqual(r.land.field, before)
+  for (let i = 0; i < 30; i++) r.step(dt, still)
+  r.step(dt, { ...still, down: true })
+  assert.ok(r.w.strokes.length)
+})
+
+test('rear and side enemies do not pursue or attack; seeing a foe for a frame is not enough', () => {
+  const r = arena()
+  const foes = [
+    enemy(0, 0, 1),
+    enemy(1.1, 0, -0.6, 'mushroom'),
+    enemy(-1, 0, 0, 'boss'),
+    enemy(1.4, 0, 1, 'bat'),
+  ]
+  r.w.enemies = foes
+  const starts = foes.map((e) => [e.x, e.z])
+  r.w.p.inv = 0
+  for (let i = 0; i < 140; i++) r.step(dt, still)
+  assert.equal(r.w.p.hp, 100)
+  assert.deepEqual(
+    foes.map((e) => [e.x, e.z]),
+    starts,
+  )
+  assert.ok(foes.every((e) => !e.front && !e.wind))
+  r.w.yaw = Math.PI
+  r.step(dt, still)
+  assert.ok(foes[0].front && !foes[0].wind)
+  for (let i = 0; i < 24; i++) r.step(dt, still)
+  assert.ok(foes[0].wind > 0)
+  r.w.yaw = 0
+  r.step(dt, still)
+  assert.ok(!foes[0].wind)
+  assert.equal(r.w.p.hp, 100)
+})
+
+test('only one foe telegraphs at a time; cycling the camera cancels an attack and next volley', () => {
+  const r = arena()
+  const foes = [enemy(-0.6, 0, -1.2), enemy(0, 0, -4, 'mushroom'), enemy(0.6, 0, -1.2)]
+  r.w.enemies = foes
+  const cues = []
+  r.emit = (name, e) => {
+    if (name === 'warn') cues.push(e)
+  }
+  for (let i = 0; i < 190; i++) {
+    r.step(dt, still)
+    assert.ok(foes.filter((e) => e.wind > 0).length <= 1)
+    assert.ok(foes.filter((e) => e.advance).length <= 2)
+  }
+  assert.ok(new Set(cues).size >= 2)
+  r.w.enemies = [
+    { ...enemy(0, 0, -2, 'boss'), wind: dt / 2, echo: { delay: dt / 2, pattern: 2, angle: 0 } },
+  ]
+  r.w.shots = []
+  r.w.yaw = Math.PI
+  r.step(dt, still)
+  assert.ok(!r.w.enemies[0].echo && !r.w.enemies[0].wind)
+  assert.equal(r.w.shots.length, 0)
+})
+
+test('a camera edge, a wall and turning away from incoming shots all protect the ninja', () => {
+  const r = arena(1, (x, y, z) => Math.max(-y, 0.25 - Math.abs(z + 5)))
+  const hidden = enemy(0, 0, -6, 'mushroom'),
+    caster = enemy(0, 0, -3, 'mushroom')
+  r.w.enemies = [hidden, caster]
+  r.w.p.inv = 0
+  r.inFrame = () => false
+  for (let i = 0; i < 95; i++) r.step(dt, still)
+  assert.ok(!hidden.front && !caster.front)
+  r.inFrame = () => true
+  for (let i = 0; i < 72; i++) r.step(dt, still)
+  assert.ok(!hidden.front && caster.front)
+  assert.equal(r.w.shots.length, 1)
+  r.w.yaw = -Math.PI / 2
+  r.step(dt, still)
+  assert.equal(r.w.shots.length, 0)
+  assert.equal(r.w.p.hp, 100)
+})
+
+test('a bomb can be thrown with an old save and actually breaks terrain via normal game input', () => {
+  const r = load(snapshot(create(18)))
+  delete r.w.bombs
+  delete r.w.p.bombCd
+  const sentinel = r.w.enemies.find((e) => Math.abs(e.z - 6.48) < 0.1 && e.kind === 'oni')
+  assert.ok(sentinel)
+  r.step(dt, { ...still, bomb: true })
+  assert.equal(r.w.bombs.length, 1)
+  for (let i = 0; i < 47; i++) r.step(dt, still)
+  assert.ok(r.w.strokes.length && r.w.p.dug > 5)
+  assert.ok(sentinel.hp < sentinel.max)
+  assert.equal(r.w.bombs.length, 0)
+  assert.ok(r.w.p.bombCd > 0)
+})
+
+test('the general can land a telegraphed smash without breaking the floor', () => {
+  const r = arena(3)
+  const boss = enemy(0, 0, -2.65, 'boss')
+  r.w.enemies = [boss]
+  r.w.p.inv = 0
+  let intent = false
+  r.emit = (kind) => {
+    if (kind === 'warn') intent = true
+  }
+  const before = r.land.field.slice()
+  for (let i = 0; i < 83; i++) r.step(dt, still)
+  assert.ok(intent && r.w.p.hp < 100)
+  assert.equal(boss.wind, 0)
+  assert.equal(r.w.strokes.length, 0)
+  assert.deepEqual(r.land.field, before)
 })

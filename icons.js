@@ -1,5 +1,7 @@
 // A little set of monochrome emblems for the HUD.
 const paths = {
+  reset: '<path d="M6 8v12h12M7 19a17 17 0 1 1 1.8 15" stroke-width="4"/>',
+  bomb: '<path d="M28 13q1-9 8-5M37 3l1 3m7 3-4 .4m0 5-2-3m5-7-4 2M21 17l2-5 8 3-2 5"/><circle cx="19" cy="30" r="14" stroke="none" fill="currentColor"/><path d="M10 30q1-6 7-8" stroke="#803414" stroke-width="3.5"/>',
   shard:
     '<path fill="currentColor" stroke="none" d="M24 3 37 25 24 45 11 25z"/><path stroke="#fff8" fill="none" d="M24 7v31M15 24l9-3 9 3"/>',
   drill:
