@@ -1,27 +1,33 @@
 // Positive density is rock, negative density is air. All coordinates are in metres.
 // Along a vertical line the trilinear field is piecewise linear. Visiting its knots
 // gives an exact surface even for a thin shelf, without a per-frame mesh raycast.
-const SPACING = 0.4
-const BOTTOM = -32
-const TOP = 19.2
+import { STEP, HALF_X, HALF_Z, BOTTOM, TOP } from './world.js?v=6'
+const SPACING = STEP
 const WALKABLE = 0.56
 const height = (q) => (q.kind === 'boss' ? 2.24 : 1.52)
 const clamp = (x, a, b) => Math.max(a, Math.min(x, b))
 
-export function floorAt(terrain, x, z, from = 18) {
-  if (Math.abs(x) > 25.6 || Math.abs(z) > 25.6 || from < BOTTOM) return -33
-  let hi = Math.min(from, TOP),
+export function floorAt(terrain, x, z, from) {
+  const hx = terrain.halfX ?? HALF_X
+  const hz = terrain.halfZ ?? HALF_Z
+  const bot = terrain.bottom ?? BOTTOM
+  const top = terrain.top ?? TOP
+  const qFrom = from ?? top - 0.1
+  if (Math.abs(x) > hx || Math.abs(z) > hz || qFrom < bot) return bot - 1
+  if (terrain.macroInfo && !terrain.hasStrokeAt?.(x, z, 2)) {
+    const h = terrain.macroInfo(x, z).h
+    return h <= qFrom + 0.05 ? h : h
+  }
+  let hi = Math.min(qFrom, top),
     upper = terrain.sample(x, hi, z)
-  // If starting in the roof, discard that connected run of rock.
   if (Math.abs(upper) < 1e-7) upper = 0
-  for (let j = Math.ceil(hi / SPACING) - 1; j >= -80; j--) {
-    const lo = j * SPACING,
-      lower = terrain.sample(x, lo, z)
-    if (upper <= 0 && lower > 0) return hi + ((hi - lo) * upper) / (lower - upper)
-    hi = lo
+  for (let cy = hi - SPACING; cy >= bot; cy -= SPACING) {
+    const lower = terrain.sample(x, cy, z)
+    if (upper <= 0 && lower > 0) return hi + ((hi - cy) * upper) / (lower - upper)
+    hi = cy
     upper = lower
   }
-  return -33
+  return bot - 1
 }
 
 // Bounded steps near edited or noisy terrain avoid relying on a perfect SDF.

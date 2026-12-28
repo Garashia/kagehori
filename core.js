@@ -1,12 +1,12 @@
 import { bombs } from './bomb.js?v=6'
 import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=6'
-import { generate, attach, BOTTOM, resetBody } from './world.js?v=6'
+import { generate, attach, BOTTOM, TOP, HALF_X, HALF_Z, resetBody } from './world.js?v=6'
 import { moveBody, ray, clear } from './motion.js?v=6'
 export const TAU = Math.PI * 2
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
-export const zones = ['霞桜の峰', '朱葉の谷', '月影の城跡', '氷晶の庭']
-export const zone = (d) => Math.floor((d - 1) / 3) % zones.length
+export const zones = ['緋雲の採石郷', '翠玉の空中城郭', '紫晶の星環遺跡', '白磁の群青宮']
+export const zone = (d) => (Math.max(1, d | 0) - 1) % zones.length
 export const slots = ['刀', '忍装束', '護符']
 export const grades = ['並', '上質', '希少', '伝説'],
   hues = ['#dfd6c1', '#72e5da', '#d4a0ff', '#ffc051']
@@ -239,18 +239,20 @@ export class Run {
       victims = new Set()
     let volume = 0,
       crack = 0,
+      bedrock = 0,
       stone = 0,
       ore = 0,
       blue = 0
     for (let j = 0; j < wave.length; j++) {
       const [u, v, size] = wave[j]
-      const mark = land.cut(u, v, size, j ? 3 : strength, j ? -35 : floor)
+      const mark = land.cut(u, v, size, j ? 3 : strength, j ? BOTTOM - 5 : floor)
       if (!mark) continue
       const { counts, blast, kind } = mark
       crack += mark.crack
+      bedrock += mark.bedrock || 0
       if (mark.volume > 0.04) {
         volume += mark.volume
-        stone += counts[5] + counts[9] + counts[1] + counts[6] + counts[8]
+        stone += counts[5] + counts[9] + counts[1] + counts[6] + counts[8] + counts[7] + counts[12]
         ore += counts[2]
         blue += counts[3]
         const center = { x: (u.x + v.x) * 0.5, y: (u.y + v.y) * 0.5, z: (u.z + v.z) * 0.5 }
@@ -271,6 +273,14 @@ export class Run {
         }
       }
     }
+    if (bedrock > 0 && !volume && !crack) {
+      this.emit('crack', b)
+      if (w.time - (this.bedrockMsg || -9) > 1.2) {
+        this.bedrockMsg = w.time
+        this.emit('text', b, '盤石', '#a6d2ff')
+      }
+      return false
+    }
     if (crack > 0) {
       this.emit('crack', b)
       if (volume < 0.4) this.emit('text', b, '硬岩', '#ffe695')
@@ -289,7 +299,7 @@ export class Run {
       this.emit('coin', p, n)
     }
     if (wave.length > 1) this.emit('text', a, '火脈連鎖 ×' + (wave.length - 1), '#ffac59')
-    if (w.d % 3 !== 0 && p.y < -14 && volume > 1 && Math.random() < 0.04) this.loot(1)
+    if (w.d % 3 !== 0 && p.y < -1 && volume > 1 && Math.random() < 0.04) this.loot(1)
     return true
   }
   drill(mode, tilt, target) {
@@ -302,7 +312,7 @@ export class Run {
     else if (this.tunnelY == null || Math.abs(p.y - this.tunnelY) > 0.38) this.tunnelY = p.y
     let a = { x: p.x, y: (this.tunnelY ?? p.y) + 0.84, z: p.z },
       b,
-      base = -35
+      base = BOTTOM - 5
     if (!target && mode !== 'down' && d.pitch <= 0) base = this.tunnelY ?? p.y
     let r = mode === 'down' ? 1.34 : 1.38
     let force = 1
@@ -334,7 +344,6 @@ export class Run {
       p.dig = mode === 'down' ? 0.205 : 0.164
       p.boring = 0.23
       if (!target) p.boreTime = 0.27
-      if (mode === 'down' && p.y < -13) p.mineExit = true
       if (this.s.mod[11] && mode === 'dig') {
         const c = { x: b.x - Math.cos(p.ang) * 1.3, y: b.y, z: b.z + Math.sin(p.ang) * 1.3 }
         this.breakRock(b, c, 1.04, force, base, true)
@@ -343,35 +352,53 @@ export class Run {
     return changed
   }
   surface() {
-    const { p } = this.w
+    const { p, checkpoint, gate } = this.w
+    const hx = this.land.halfX ?? HALF_X
+    const hz = this.land.halfZ ?? HALF_Z
+    const bot = this.land.bottom ?? BOTTOM
+    const top = this.land.top ?? TOP
+    const anchor = checkpoint || this.land.spawn || { x: 0, z: 0, y: 20 }
     let best = null
-    for (let ring = 0; ring < 27 && !best; ring++)
-      for (let i = 0; i < 1 + ring * 9; i++) {
-        const a = (i * TAU) / (1 + ring * 9)
-        const x = ring * Math.cos(a),
-          z = 14 + ring * Math.sin(a)
-        const y = this.land.surface(x, z)
-        if (y < 3.7 || this.land.surface(x + 0.5, z) < y - 0.75 || this.land.surface(x - 0.5, z) < y - 0.75)
+    for (let ring = 0; ring < 32 && !best; ring += 2)
+      for (let i = 0; i < 1 + ring * 6; i++) {
+        const a = (i * TAU) / (1 + ring * 6)
+        const x = clamp(anchor.x + ring * Math.cos(a), -hx + 10, hx - 10),
+          z = clamp(anchor.z + ring * Math.sin(a), -hz + 10, hz - 10)
+        const y = this.land.surface(x, z, top - 0.1)
+        const macroH = this.land.macroInfo ? this.land.macroInfo(x, z).h : y
+        if (
+          y < bot + 16 ||
+          y < macroH - 2.5 ||
+          this.land.surface(x + 0.8, z, y + 2) < y - 1.5 ||
+          this.land.surface(x - 0.8, z, y + 2) < y - 1.5
+        )
           continue
         best = { x, y, z }
         break
       }
-    for (let x = -22; x <= 22 && !best; x++)
-      for (let z = -22; z <= 22; z++) {
-        const y = this.land.surface(x, z)
-        if (y > BOTTOM) {
-          best = { x, y, z }
-          break
-        }
-      }
     if (!best) {
-      this.w.through = true
-      return
+      const sp = this.land.spawn || anchor
+      const y = this.land.surface(sp.x, sp.z, top - 0.1)
+      best = { x: sp.x, y: Math.max(y, sp.y ?? 20), z: sp.z }
     }
     this.tunnelY = null
-    resetBody(p, best)
-    Object.assign(this.w, { yaw: 0, pitch: 0.312, through: false, diving: false })
+    const aimYaw = gate ? Math.atan2(gate.x - best.x, best.z - gate.z) : 0
+    resetBody(p, best, Math.PI - aimYaw)
+    Object.assign(this.w, { yaw: aimYaw, pitch: 0.22, through: false, diving: false })
     this.emit('return', p)
+  }
+  warp(idx) {
+    const cps = this.land.checkpoints
+    if (!cps?.[idx] || !this.w.lit?.includes(idx)) return false
+    const cp = cps[idx]
+    const y = this.land.surface(cp.x, cp.z, this.land.top ?? TOP)
+    const dest = { x: cp.x, y: Math.max(y, cp.y ?? 10), z: cp.z }
+    this.w.checkpoint = { ...dest }
+    const aimYaw = this.w.gate ? Math.atan2(this.w.gate.x - dest.x, dest.z - this.w.gate.z) : 0
+    resetBody(this.w.p, dest, Math.PI - aimYaw)
+    Object.assign(this.w, { yaw: aimYaw, pitch: 0.22, through: false, diving: false })
+    this.emit('return', dest)
+    return true
   }
   throwStone() {
     const { p, enemies } = this.w
@@ -603,11 +630,17 @@ export class Run {
     // his stance so he can pursue on stairs without chasing into a shaft.
     // Excavating the ground beneath him still lets gravity take over.
     if (boss && (dx || dz)) {
-      if (e.z > -5.25 && dz > 0) dz = 0
-      if (e.z < -12 && dz < 0) dz = 0
-      if (Math.abs(e.x) > 4.7 && dx * e.x > 0) dx = 0
-      const ahead = 0.86 / Math.max(0.1, Math.hypot(dx, dz))
-      if (this.land.surface(e.x + dx * ahead, e.z + dz * ahead, e.y + 1) < e.y - 2.5) {
+      const gx = this.w.gate?.x ?? 0,
+        gz = this.w.gate?.z ?? -45
+      if (Math.hypot(e.x + dx * 0.1 - gx, e.z + dz * 0.1 - gz) > 28) {
+        const radial = (e.x - gx) * dx + (e.z - gz) * dz
+        if (radial > 0) {
+          dx = dz = 0
+          e.walk = 0
+        }
+      }
+      const ahead = 0.9 / Math.max(0.1, Math.hypot(dx, dz))
+      if (this.land.surface(e.x + dx * ahead, e.z + dz * ahead, e.y + 1) < e.y - 2.6) {
         dx = dz = 0
         jump = false
         e.walk = 0
@@ -654,10 +687,11 @@ export class Run {
     // A rising spiral catches the walls of a freshly drilled shaft. Once
     // the head clears the surface it loses lift, so it can't fly over a level.
     const ascending = input.up || (input.dig && (input.tilt ?? 0) < -1.2)
+    const surfH = this.land.macroInfo ? this.land.macroInfo(p.x, p.z).h : 0
     if (
       ascending &&
-      p.y < 9 &&
-      (p.y < 0 ||
+      p.y < (this.land.top ?? TOP) - 3 &&
+      (p.y < surfH - 1.0 ||
         this.land.get(p.x + 1.7, p.y + 0.9, p.z) ||
         this.land.get(p.x - 1.7, p.y + 0.9, p.z) ||
         this.land.get(p.x, p.y + 1.6, p.z + 1.7) ||
@@ -691,8 +725,13 @@ export class Run {
 
       for (const e of enemies) if (dist(p, e) < 6.8) this.launch(e, p, 18)
     }
-    let dx = input.x * 6.1,
-      dz = input.z * 6.1
+    // Gale-Run sprint (疾風走) for thrilling multi-kilometer travel while preserving crisp 6.1 m/s combat!
+    const onRoad = this.land.macroInfo?.(p.x, p.z).mat === 7
+    const wantSprint = !!(input.sprint && moving && !input.attack && !input.dig && !input.down && !input.up && !p.strike)
+    p.sprint = wantSprint ? Math.min(1, (p.sprint || 0) + dt * 2.2) : Math.max(0, (p.sprint || 0) - dt * 5.0)
+    const maxSpeed = 6.1 + p.sprint * (onRoad ? 62 : 46)
+    let dx = input.x * maxSpeed,
+      dz = input.z * maxSpeed
     if (p.dash) {
       dx = Math.sin(p.dir) * 23
       dz = Math.cos(p.dir) * 23
@@ -705,15 +744,12 @@ export class Run {
     } else {
       if ((input.dig || input.down || input.up || input.target) && !p.dig) {
         const mode = input.down ? 'down' : input.up ? 'up' : 'dig'
-        // Give the player time to see and explore each large cavern on landing.
         if (mode !== 'down' || p.vy >= -11) this.drill(mode, input.tilt, input.target)
       }
       if (p.boreTime > 0 && !input.down && !input.jump) {
         const v = this.direction(input.up ? 'up' : 'dig', input.tilt)
         const thrust = 6.9
         if (v.pitch === 0) {
-          // A held, unsteered drill can approach a wall across level ground,
-          // but must not run straight off a drop or suspend a fall.
           if (!moving && p.grounded && this.land.get(p.x + v.x * 0.75, p.y - 0.32, p.z + v.z * 0.75)) {
             dx = v.x * thrust
             dz = v.z * thrust
@@ -731,6 +767,18 @@ export class Run {
     }
     const before = p.vy
     if (moveBody(this.land, p, dt, dx, dz, input.jump, true)) this.emit('jump', p)
+    // Wind-Geyser updraft launch streams across cliff faces!
+    const geysers = this.land.geysers
+    if (geysers?.length) {
+      for (const gy of geysers) {
+        if (Math.hypot(p.x - gy.x, p.z - gy.z) < 5.2 && Math.abs(p.y - gy.y) < 18 && p.vy < gy.lift * 0.85) {
+          p.vy = gy.lift
+          p.grounded = false
+          p.doubleReady = true
+          this.emit('dash', p)
+        }
+      }
+    }
     if (p.grounded) p.mineExit = false
     if (before < -13 && p.grounded) {
       if (input.down) p.dig = Math.max(p.dig, 0.44)
@@ -738,30 +786,43 @@ export class Run {
       for (const e of enemies) if (dist(p, e) < 3.2) this.hurt(e, s.atk * 1.35)
     }
     p.walk = +(moving || p.boreTime > 0)
-    if (p.y < BOTTOM - 1) {
-      if (Math.hypot(p.x, p.z) < 16 || p.mineExit) {
-        w.through = true
-        return 'descend'
-      }
+    const botLimit = (this.land.bottom ?? BOTTOM) - 1.5
+    if (p.y < botLimit) {
       this.surface()
     }
     if (w.through) return 'descend'
+    // Activate waystone shrines along the multi-kilometer trek (also unlocks map Fast-Travel!).
+    const cps = this.land.checkpoints
+    if (cps?.length) {
+      w.lit ??= []
+      for (let i = 0; i < cps.length; i++) {
+        if (w.lit.includes(i)) continue
+        const cp = cps[i]
+        if (Math.hypot(p.x - cp.x, p.z - cp.z) < 16 && Math.abs(p.y - (cp.y ?? p.y)) < 22) {
+          w.lit.push(i)
+          w.checkpoint = { x: cp.x, y: cp.y ?? p.y, z: cp.z }
+          this.emit('gate', cp)
+          this.emit('text', cp, (cp.name || '篝火') + ' 解放', '#ffe58f')
+        }
+      }
+    }
     // If the shrine is undermined it settles together with the loot.
     if (!this.land.get(w.gate.x, w.gate.y - 0.09, w.gate.z)) {
       const h = this.land.surface(w.gate.x, w.gate.z, w.gate.y + 0.02)
-      if (h > BOTTOM) w.gate.y = Math.max(h, w.gate.y - dt * 14)
+      if (h > (this.land.bottom ?? BOTTOM)) w.gate.y = Math.max(h, w.gate.y - dt * 14)
       else if (w.open) {
         const safe = this.land.surface(p.x, p.z)
-        if (safe > BOTTOM) Object.assign(w.gate, { x: p.x, z: p.z, y: safe })
+        if (safe > (this.land.bottom ?? BOTTOM)) Object.assign(w.gate, { x: p.x, z: p.z, y: safe })
       }
     }
     for (let i = drops.length - 1; i >= 0; i--) {
       const q = drops[i]
+      if (Math.hypot(p.x - q.x, p.z - q.z) > 120) continue
       if (!this.land.get(q.x, q.y - 0.1, q.z)) {
         const ground = this.land.surface(q.x, q.z, q.y)
-        if (ground > BOTTOM) q.y = Math.max(ground, q.y - dt * 10)
+        if (ground > (this.land.bottom ?? BOTTOM)) q.y = Math.max(ground, q.y - dt * 10)
       }
-      if (dist(p, q) > 1.52 || !clear(this.land, p, q) || (q.kind === 'potion' && p.hp >= this.s.hp))
+      if (dist(p, q) > (q.kind === 'jade' ? 2.4 : 1.75) || !clear(this.land, p, q) || (q.kind === 'potion' && p.hp >= this.s.hp))
         continue
       drops.splice(i, 1)
       this.emit('take', q)
@@ -781,7 +842,10 @@ export class Run {
     }
     bombs(this, dt, input.bomb)
     direct(this, dt)
-    for (const e of enemies) this.foe(e, dt, true)
+    for (const e of enemies) {
+      if (e.kind !== 'boss' && Math.hypot(e.x - p.x, e.z - p.z) > 150) continue
+      this.foe(e, dt, true)
+    }
     for (let j = shots.length - 1; j >= 0; j--) {
       const q = shots[j]
       q.life -= dt
@@ -808,6 +872,6 @@ export class Run {
     w.enemies = enemies.filter((e) => e.hp > 0 || e.flight)
     if (p.hp <= 0) return 'dead'
     if (p.choices.length) return 'choice'
-    if (w.open && dist(p, w.gate) < 2.05) return 'descend'
+    if (w.open && dist(p, w.gate) < 3.8) return 'descend'
   }
 }

@@ -25,7 +25,9 @@ test('a v4 save can throw without charging, follow its preview across a reload a
   const { points, target, radius } = arc(run)
   assert.equal(JSON.stringify(w), before)
   assert.equal(events.length, 0)
-  assert.ok(target.z < w.p.z - 5 && target.z > w.p.z - 9)
+  const fwdX = Math.sin(w.yaw), fwdZ = -Math.cos(w.yaw)
+  const ahead = (target.x - w.p.x) * fwdX + (target.z - w.p.z) * fwdZ
+  assert.ok(ahead > 5 && ahead < 11, `ahead=${ahead}`)
   assert.ok(points[2].y > points[0].y)
   near(w.land.sample(target.x, target.y, target.z), 0)
   bombs(run, dt, true)
@@ -59,7 +61,6 @@ test('a point-blank blast bores through hard rock without self-damage or recoil 
   const w = create(21)
   const { p } = w
   w.pitch = 1.43
-  w.land.material.fill(9)
   p.inv = 0
   const nearMob = { x: p.x + 1, y: p.y, z: p.z, hp: 100, kind: 'oni' }
   const boss = { ...nearMob, kind: 'boss' }

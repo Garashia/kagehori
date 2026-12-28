@@ -1,312 +1,562 @@
-// Metres, Y up. Density is positive in stone. Nodes store the field, never cubes.
-export const STEP = 0.4,
-  N = 129,
-  XZ = 25.6,
-  BOTTOM = -32,
-  SIZE = N * N * N
-const slab = N * N,
-  max = Math.max,
+// Metres, Y up. Density is positive in stone, negative in air.
+// True 4km × 6km / 6km × 4km analytic terraced worlds with zero dense voxel RAM bloat!
+// Only carved strokes (and sparse hard-slate cracks) occupy memory, hashed spatially.
+// Material IDs:
+//  0 air, 1 subsoil, 2 gold ore, 3 heal crystal, 4 explosive vein, 5 cliff/quarry rock,
+//  6 terrace turf/moss, 7 flagstone road/plaza, 8 deep vault stone, 9 cracked hard slate,
+// 10 carved trim/alabaster, 11 unbreakable bedrock, 12 ishigaki/ashlar masonry wall.
+export const STEP = 0.65,
+  INV_STEP = 1 / STEP,
+  CHUNK_SPAN = 12,
+  CHUNK_N = 16,
+  CHUNK_STEP = CHUNK_SPAN / CHUNK_N // 0.75 m per DC cell inside carved chunks
+
+// Default world metrics (updated per realm on land instances)
+export const BOTTOM = -80,
+  TOP = 380,
+  BEDROCK_DEPTH = 38,
+  HALF_X = 3000,
+  HALF_Z = 2000,
+  XZ = 3000
+
+const max = Math.max,
   min = Math.min,
   abs = Math.abs,
   sin = Math.sin,
   cos = Math.cos,
+  floor = Math.floor,
+  ceil = Math.ceil,
+  hypot = Math.hypot,
   sqrt = Math.sqrt
-export const index = (i, j, k) => i + N * j + slab * k
 const mix = (a, b, t) => a + t * (b - a)
+const clamp = (v, a, b) => (v < a ? a : v > b ? b : v)
 const ease = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : t * t * (3 - 2 * t))
 const round = (n) => Math.round(n * 1000) / 1000
-const rng = (seed) => () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) / 4294967296
-function union(a, b, k) {
-  const h = max(k - abs(a - b), 0)
-  return max(a, b) + (h * h * 0.25) / k
+
+function rng(seed) {
+  let s = seed >>> 0 || 1
+  return () => ((s = (Math.imul(s, 1664525) + 1013904223) >>> 0) / 4294967296)
+}
+
+// Fast deterministic integer hash -> [0, 1)
+export function hash2(ix, iz, seed = 0) {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(seed, 1442695041)) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+function hash3(ix, iy, iz, seed = 0) {
+  let h = (Math.imul(ix, 374761393) + Math.imul(iy, 668265263) + Math.imul(iz, 2147483647) + Math.imul(seed, 1442695041)) | 0
+  h = Math.imul(h ^ (h >>> 13), 1274126177)
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+}
+function valueNoise2(x, z, seed = 0) {
+  const ix = floor(x), iz = floor(z)
+  const fx = x - ix, fz = z - iz
+  const ux = fx * fx * (3 - 2 * fx), uz = fz * fz * (3 - 2 * fz)
+  const a = hash2(ix, iz, seed), b = hash2(ix + 1, iz, seed)
+  const c = hash2(ix, iz + 1, seed), d = hash2(ix + 1, iz + 1, seed)
+  return mix(mix(a, b, ux), mix(c, d, ux), uz)
+}
+function fbm2(x, z, seed = 0, octaves = 4) {
+  let sum = 0, amp = 0.5, freq = 1, norm = 0
+  for (let i = 0; i < octaves; i++) {
+    sum += valueNoise2(x * freq, z * freq, seed + i * 31) * amp
+    norm += amp
+    amp *= 0.5
+    freq *= 2.04
+  }
+  return sum / norm
+}
+// Stylized stepped terrace quantizer (creates crisp quarry benches / Machu Picchu ridges!)
+function terrace(h, step, crisp = 0.68) {
+  const t = h / step
+  const f = floor(t)
+  const u = t - f
+  const s = clamp((u - (0.5 - (1 - crisp) * 0.5)) / max(0.08, 1 - crisp), 0, 1)
+  return (f + s * s * (3 - 2 * s)) * step
+}
+
+function segInfo(px, pz, x0, z0, x1, z1) {
+  const ux = x1 - x0, uz = z1 - z0, len2 = ux * ux + uz * uz || 1
+  const t = clamp(((px - x0) * ux + (pz - z0) * uz) / len2, 0, 1)
+  return { d: hypot(px - (x0 + ux * t), pz - (z0 + uz * t)), t }
+}
+
+export function realmOf(d) {
+  return (max(1, d | 0) - 1) % 4
+}
+
+export function realmBounds(realm) {
+  // Alternates 6km × 4km and 4km × 6km!
+  if (realm === 0 || realm === 3) return { halfX: 3000, halfZ: 2000, widthKm: 6, depthKm: 4, bottom: -75, top: 340 }
+  return { halfX: 2000, halfZ: 3000, widthKm: 4, depthKm: 6, bottom: -85, top: 380 }
 }
 
 export function makeLand(seed, d, strokes = []) {
-  const field = new Float32Array(SIZE),
-    material = new Uint8Array(SIZE),
-    fresh = new Uint8Array(SIZE)
-  const dirty = new Set(),
-    holes = [],
-    decor = []
-  const random = rng(seed),
-    phase = random() * 6,
-    drift = random() * 6,
-    mirror = d === 1 ? 1 : random() < 0.5 ? 1 : -1
-  const m = mirror
+  const realm = realmOf(d)
+  const bounds = realmBounds(realm)
+  const { halfX, halfZ, bottom, top } = bounds
+  const random = rng((seed ^ Math.imul(d + 1, 2654435761)) >>> 0)
+  const phase = random() * 6.283
+  const seedN = (seed ^ (realm * 9973)) | 0
+
+  const districts = []  // Named major terraced citadel complexes (200m–550m across!)
+  const roads = []      // Sweeping paved causeways / highways connecting districts
+  const bridges = []    // Monumental multi-arch viaduct bridges
+  const stairs = []     // Grand ceremonial stone staircases
+  const ruins = []      // Landmark towers, keeps, domes, obelisks, cranes, astral rings
+  const water = []      // Vast oasis seas, quarry lakes, waterfalls
+  const checkpoints = [] // Fast-travel Waystone Shrines
+  const geysers = []    // Wind-Geyser updraft launch columns across cliffs
+  const jadeSpots = []
+  const chestSpots = []
+  const potionSpots = []
+  const enemySpots = []
+  const holes = []
+  const decor = []      // Fixed major landmarks near spawn/goal (general flora streams dynamically!)
+
+  let spawn = { x: 0, z: 2300, y: 24 }
+  let gatePos = { x: 0, z: -2300, y: 185 }
+
+  // ---- Blueprint Builders (True 4km × 6km and 6km × 4km Monumental Realms!) ----
+  if (realm === 0) {
+    // 0: 緋雲の採石郷 — 6km × 4km East-West Canyon Quarry!
+    spawn = { x: -2250, z: 320, y: 34 }
+    gatePos = { x: 2250, z: -280, y: 188 }
+    districts.push(
+      { name: '西採石の望台', x: -2250, z: 320, r: 220, y: 34, mat: 6, wall: 5, shape: 'rect', tiers: 3 },
+      { name: '緋雲の大段丘', x: -1350, z: 180, r: 260, y: 58, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '翡翠の窪み坑', x: -450, z: -420, r: 270, y: 22, mat: 5, wall: 5, shape: 'rect', tiers: 3 },
+      { name: '南水道跡', x: -180, z: 880, r: 230, y: 92, mat: 6, wall: 12, shape: 'rect', tiers: 3 },
+      { name: '北断崖の砦', x: 520, z: -980, r: 250, y: 132, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '東中枢の広場', x: 1280, z: -60, r: 280, y: 126, mat: 7, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '琥珀の大神殿', x: 2250, z: -280, r: 260, y: 188, mat: 7, wall: 12, shape: 'rect', tiers: 5 },
+    )
+    roads.push(
+      { x0: -2250, z0: 320, x1: -1350, z1: 180, hw: 18 },
+      { x0: -1350, z0: 180, x1: -450, z1: -420, hw: 16 },
+      { x0: -1350, z0: 180, x1: -180, z1: 880, hw: 15 },
+      { x0: -450, z0: -420, x1: 520, z1: -980, hw: 15 },
+      { x0: -450, z0: -420, x1: 1280, z1: -60, hw: 17 },
+      { x0: -180, z0: 880, x1: 1280, z1: -60, hw: 15 },
+      { x0: 520, z0: -980, x1: 1280, z1: -60, hw: 15 },
+      { x0: 1280, z0: -60, x1: 2250, z1: -280, hw: 20 },
+    )
+    bridges.push(
+      { x0: -860, y0: 52, z0: -160, x1: -610, y1: 36, z1: -320, hw: 14, arch: true, rail: true, mat: 12 },
+      { x0: 1580, y0: 132, z0: -130, x1: 1960, y1: 172, z1: -215, hw: 15, arch: true, rail: true, mat: 12 },
+    )
+    water.push({ x: 0, y: 10, z: 0, w: 5800, d: 3800, kind: 'pool' })
+    ruins.push(
+      { kind: 'gate', x: -2170, y: 34, z: 307, scale: 3.4, turn: Math.PI / 2 - 0.14 },
+      { kind: 'crane', x: -2150, y: 34, z: 220, scale: 3.2, turn: 0.8 },
+      { kind: 'crane', x: -1300, y: 58, z: 310, scale: 3.6, turn: -1.2 },
+      { kind: 'crane', x: -380, y: 22, z: -260, scale: 3.5, turn: 2.1 },
+      { kind: 'ruinHouse', x: -1450, y: 58, z: 40, scale: 3.0, turn: 0.4 },
+      { kind: 'ruinHouse', x: -140, y: 92, z: 780, scale: 3.2, turn: 1.5 },
+      { kind: 'obelisk', x: -2160, y: 34, z: 405, scale: 3.2, turn: 0 },
+      { kind: 'obelisk', x: 2150, y: 188, z: -180, scale: 4.5, turn: 0 },
+      { kind: 'obelisk', x: 2150, y: 188, z: -380, scale: 4.5, turn: 0 },
+      { kind: 'arch', x: 1380, y: 126, z: -85, scale: 4.2, turn: Math.PI / 2 - 0.22 },
+      { kind: 'watchtower', x: 520, y: 132, z: -1080, scale: 3.6, turn: 0 },
+      { kind: 'keepBack', x: 2370, y: 188, z: -305, scale: 4.6, turn: -Math.PI / 2 + 0.2 },
+    )
+    jadeSpots.push(
+      { x: -180, z: 880 }, { x: 520, z: -980 }, { x: -450, z: -420 },
+      { x: -1350, z: 180 }, { x: 1280, z: -60 },
+    )
+  } else if (realm === 1) {
+    // 1: 翠玉の空中城郭 — 4km × 6km South-North Alpine Castle Ridge!
+    spawn = { x: 0, z: 2350, y: 28 }
+    gatePos = { x: 0, z: -2350, y: 224 }
+    districts.push(
+      { name: '大手門城下町', x: 0, z: 2350, r: 230, y: 28, mat: 6, wall: 12, shape: 'rect', tiers: 3 },
+      { name: '一の丸曲輪', x: 0, z: 1450, r: 250, y: 66, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '西紅葉の櫓砦', x: -820, z: 480, r: 240, y: 112, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '東枯山水の庭', x: 820, z: 480, r: 240, y: 108, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '中天の石垣城', x: 0, z: -420, r: 290, y: 148, mat: 7, wall: 12, shape: 'rect', tiers: 5 },
+      { name: '西断崖の鐘楼', x: -720, z: -1380, r: 220, y: 182, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '東風林の本郭', x: 720, z: -1380, r: 220, y: 182, mat: 6, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '翠玉の天守閣', x: 0, z: -2350, r: 270, y: 224, mat: 7, wall: 12, shape: 'rect', tiers: 5 },
+    )
+    roads.push(
+      { x0: 0, z0: 2350, x1: 0, z1: 1450, hw: 18 },
+      { x0: 0, z0: 1450, x1: -820, z1: 480, hw: 16 },
+      { x0: 0, z0: 1450, x1: 820, z1: 480, hw: 16 },
+      { x0: -820, z0: 480, x1: 0, z1: -420, hw: 16 },
+      { x0: 820, z0: 480, x1: 0, z1: -420, hw: 16 },
+      { x0: 0, z0: -420, x1: -720, z1: -1380, hw: 15 },
+      { x0: 0, z0: -420, x1: 720, z1: -1380, hw: 15 },
+      { x0: -720, z0: -1380, x1: 0, z1: -2350, hw: 17 },
+      { x0: 720, z0: -1380, x1: 0, z1: -2350, hw: 17 },
+      { x0: 0, z0: 1450, x1: 0, z1: -420, hw: 12 },
+    )
+    ruins.push(
+      { kind: 'gate', x: 0, y: 28, z: 2210, scale: 3.6, turn: 0 },
+      { kind: 'watchtower', x: -135, y: 28, z: 2250, scale: 3.0, turn: 0 },
+      { kind: 'watchtower', x: 135, y: 28, z: 2250, scale: 3.0, turn: 0 },
+      { kind: 'watchtower', x: -820, y: 112, z: 360, scale: 3.8, turn: 0.4 },
+      { kind: 'watchtower', x: 820, y: 108, z: 360, scale: 3.8, turn: -0.4 },
+      { kind: 'arch', x: 0, y: 148, z: -560, scale: 4.5, turn: 0 },
+      { kind: 'keepBack', x: 0, y: 148, z: -600, scale: 3.5, turn: 0 },
+      { kind: 'ruinHouse', x: -720, y: 182, z: -1380, scale: 3.2, turn: 1.57 },
+      { kind: 'ruinHouse', x: 720, y: 182, z: -1380, scale: 3.2, turn: -1.57 },
+      { kind: 'keepBack', x: 0, y: 224, z: -2490, scale: 5.5, turn: 0 },
+    )
+    jadeSpots.push(
+      { x: -820, z: 480 }, { x: 820, z: 480 }, { x: 0, z: -420 },
+      { x: -720, z: -1380 }, { x: 720, z: -1380 },
+    )
+  } else if (realm === 2) {
+    // 2: 紫晶の星環遺跡 — 4km × 6km Giant Caldera Crater & Astral Dais!
+    spawn = { x: 0, z: 2300, y: 112 }
+    gatePos = { x: 0, z: -2300, y: 210 }
+    districts.push(
+      { name: '南環の天文台', x: 0, z: 2300, r: 230, y: 112, mat: 7, wall: 12, shape: 'disc', tiers: 3 },
+      { name: '星環の中央祭壇', x: 0, z: 120, r: 290, y: 42, mat: 10, wall: 12, shape: 'disc', tiers: 4 },
+      { name: '西紫晶の外環', x: -1120, z: 420, r: 240, y: 98, mat: 6, wall: 12, shape: 'disc', tiers: 4 },
+      { name: '東紫晶の外環', x: 1120, z: 420, r: 240, y: 98, mat: 6, wall: 12, shape: 'disc', tiers: 4 },
+      { name: '西星門の塔', x: -980, z: -1100, r: 220, y: 146, mat: 7, wall: 12, shape: 'disc', tiers: 3 },
+      { name: '東星門の塔', x: 980, z: -1100, r: 220, y: 146, mat: 7, wall: 12, shape: 'disc', tiers: 3 },
+      { name: '日蝕の神域', x: 0, z: -2300, r: 280, y: 210, mat: 7, wall: 12, shape: 'disc', tiers: 5 },
+    )
+    roads.push(
+      { x0: 0, z0: 2300, x1: 0, z1: 120, hw: 18 },
+      { x0: 0, z0: 2300, x1: -1120, z1: 420, hw: 15 },
+      { x0: 0, z0: 2300, x1: 1120, z1: 420, hw: 15 },
+      { x0: 0, z0: 120, x1: -1120, z1: 420, hw: 15 },
+      { x0: 0, z0: 120, x1: 1120, z1: 420, hw: 15 },
+      { x0: -1120, z0: 420, x1: -980, z1: -1100, hw: 15 },
+      { x0: 1120, z0: 420, x1: 980, z1: -1100, hw: 15 },
+      { x0: 0, z0: 120, x1: 0, z1: -2300, hw: 17 },
+      { x0: -980, z0: -1100, x1: 0, z1: -2300, hw: 15 },
+      { x0: 980, z0: -1100, x1: 0, z1: -2300, hw: 15 },
+    )
+    ruins.push(
+      { kind: 'trapPortal', x: 0, y: 112, z: 2160, scale: 3.8, turn: 0 },
+      { kind: 'astralRing', x: 0, y: 195, z: 120, scale: 18, turn: 0.2 },
+      { kind: 'astralRing', x: 0, y: 310, z: -2300, scale: 15, turn: -0.3 },
+      { kind: 'obelisk', x: -1120, y: 98, z: 420, scale: 5.5, turn: 0 },
+      { kind: 'obelisk', x: 1120, y: 98, z: 420, scale: 5.5, turn: 0 },
+      { kind: 'obelisk', x: -980, y: 146, z: -1100, scale: 5.0, turn: 0 },
+      { kind: 'obelisk', x: 980, y: 146, z: -1100, scale: 5.0, turn: 0 },
+      { kind: 'pylon', x: -120, y: 42, z: 20, scale: 4.5, turn: 0 },
+      { kind: 'pylon', x: 120, y: 42, z: 20, scale: 4.5, turn: 0 },
+      { kind: 'trapPortal', x: 0, y: 210, z: -2140, scale: 4.6, turn: 0 },
+    )
+    jadeSpots.push(
+      { x: -1120, z: 420 }, { x: 1120, z: 420 }, { x: 0, z: 120 },
+      { x: -980, z: -1100 }, { x: 980, z: -1100 },
+    )
+  } else {
+    // 3: 白磁の群青宮 — 6km × 4km Turquoise Mirror-Sea Ziggurat Archipelago!
+    spawn = { x: -2300, z: 1150, y: 26 }
+    gatePos = { x: 2300, z: -1150, y: 178 }
+    districts.push(
+      { name: '西南白磁の港', x: -2300, z: 1150, r: 230, y: 26, mat: 7, wall: 12, shape: 'rect', tiers: 3 },
+      { name: '南碧の柱廊島', x: -860, z: 760, r: 240, y: 46, mat: 6, wall: 12, shape: 'disc', tiers: 3 },
+      { name: '西オアシスの円宮', x: -1280, z: -580, r: 230, y: 74, mat: 7, wall: 12, shape: 'disc', tiers: 4 },
+      { name: '中央群青の大階段', x: 0, z: 40, r: 290, y: 98, mat: 7, wall: 12, shape: 'rect', tiers: 5 },
+      { name: '東珊瑚の段丘', x: 1180, z: 540, r: 230, y: 82, mat: 6, wall: 12, shape: 'rect', tiers: 3 },
+      { name: '北天の水道殿', x: 920, z: -860, r: 240, y: 136, mat: 7, wall: 12, shape: 'rect', tiers: 4 },
+      { name: '陽冠の群青宮', x: 2300, z: -1150, r: 270, y: 178, mat: 7, wall: 12, shape: 'rect', tiers: 5 },
+    )
+    roads.push(
+      { x0: -2300, z0: 1150, x1: -860, z1: 760, hw: 18 },
+      { x0: -2300, z0: 1150, x1: -1280, z1: -580, hw: 15 },
+      { x0: -860, z0: 760, x1: 0, z1: 40, hw: 18 },
+      { x0: -1280, z0: -580, x1: 0, z1: 40, hw: 16 },
+      { x0: 0, z0: 40, x1: 1180, z1: 540, hw: 15 },
+      { x0: 0, z0: 40, x1: 920, z1: -860, hw: 18 },
+      { x0: 1180, z0: 540, x1: 2300, z1: -1150, hw: 15 },
+      { x0: 920, z0: -860, x1: 2300, z1: -1150, hw: 20 },
+    )
+    water.push({ x: 0, y: -2, z: 0, w: 7200, d: 5200, kind: 'pool' })
+    ruins.push(
+      { kind: 'minaret', x: -2410, y: 26, z: 1220, scale: 3.6, turn: 0 },
+      { kind: 'cobaltDome', x: -860, y: 46, z: 860, scale: 3.8, turn: 0 },
+      { kind: 'cobaltDome', x: -1280, y: 74, z: -580, scale: 4.0, turn: 0 },
+      { kind: 'colonnade', x: 0, y: 98, z: 160, scale: 4.2, turn: 0 },
+      { kind: 'colonnade', x: 920, y: 136, z: -760, scale: 4.0, turn: 0.4 },
+      { kind: 'cobaltDome', x: 1180, y: 82, z: 600, scale: 3.6, turn: 0 },
+      { kind: 'minaret', x: 2430, y: 178, z: -1280, scale: 4.8, turn: 0 },
+      { kind: 'minaret', x: 2430, y: 178, z: -1020, scale: 4.8, turn: 0 },
+      { kind: 'cobaltDome', x: 2450, y: 178, z: -1150, scale: 5.0, turn: 0 },
+    )
+    jadeSpots.push(
+      { x: -1280, z: -580 }, { x: 1180, z: 540 }, { x: 0, z: 40 },
+      { x: -860, z: 760 }, { x: 920, z: -860 },
+    )
+  }
+
+  // Register every district center as a Fast-Travel Waystone Checkpoint AND Wind-Geyser hub!
+  for (let i = 0; i < districts.length; i++) {
+    const dt = districts[i]
+    const toGateX = gatePos.x - dt.x, toGateZ = gatePos.z - dt.z
+    const gl = hypot(toGateX, toGateZ) || 1
+    // Keep spawn's Waystone Shrine cleanly off to the side so the grand sightline stays unobstructed!
+    const sideX = -toGateZ / gl, sideZ = toGateX / gl
+    const cpX = i === 0 ? dt.x + sideX * 36 + (toGateX / gl) * 18 : dt.x + 28
+    const cpZ = i === 0 ? dt.z + sideZ * 36 + (toGateZ / gl) * 18 : dt.z + 24
+    checkpoints.push({ name: dt.name, x: cpX, z: cpZ, y: dt.y })
+    if (i > 0) {
+      chestSpots.push({ x: dt.x - 40, z: dt.z - 25 }, { x: dt.x + 48, z: dt.z + 30 })
+      potionSpots.push({ x: dt.x - 18, z: dt.z + 38 })
+      enemySpots.push(
+        ['oni', dt.x + 22, dt.z + 10],
+        ['mushroom', dt.x - 28, dt.z + 18],
+        ['bat', dt.x, dt.z - 22],
+        ['oni', dt.x + 36, dt.z - 32],
+      )
+    } else {
+      chestSpots.push({ x: dt.x - 18, z: dt.z + 16 }, { x: dt.x + 20, z: dt.z - 14 })
+      potionSpots.push({ x: dt.x - 14, z: dt.z - 18 })
+    }
+    // Wind-Geyser launch pads along cliff bases around mid-map districts!
+    geysers.push({ x: dt.x - dt.r * 0.68, z: dt.z + dt.r * 0.45, lift: 52 })
+  }
+
+  // ---- Pure Analytic Macro Height & Material Functions (O(1), 0 RAM for 24 km²!) ----
+  function macroInfo(x, z) {
+    // 1. World edge dropoff (gentle outer rim silhouette past 4km×6km boundary)
+    const edgeX = halfX - abs(x), edgeZ = halfZ - abs(z)
+    const edge = min(edgeX, edgeZ)
+    const outsideFade = ease((edge + 120) / 380)
+
+    // 2. Realm-specific continental mountain/basin height
+    const nx = x / 950, nz = z / 950
+    const warpX = fbm2(nx * 0.8 + 11, nz * 0.8 - 5, seedN + 13, 3) * 1.1 - 0.55
+    const warpZ = fbm2(nx * 0.8 - 7, nz * 0.8 + 19, seedN + 47, 3) * 1.1 - 0.55
+    const n1 = fbm2(nx + warpX * 0.55, nz + warpZ * 0.55, seedN, 4)
+    const n2 = fbm2(nx * 2.4 + 3.1, nz * 2.4 - 2.3, seedN + 101, 3)
+
+    let h = 0, mat = 6, wall = 12
+    if (realm === 0) {
+      // Sweeping West-to-East terraced canyon quarry rising dramatically east!
+      const rise = clamp((x + 2400) / 4800, 0, 1) * 145
+      const canyon = abs(z - sin(x * 0.0011 + phase) * 580)
+      const wallRise = ease((canyon - 380) / 850) * 125
+      h = -18 + rise + wallRise + (n1 - 0.35) * 95 + (n2 - 0.5) * 26
+      h = terrace(h, 14, 0.72) // crisp giant quarry benches!
+      wall = h > 95 ? 12 : 5
+      mat = canyon < 210 ? 5 : 6
+    } else if (realm === 1) {
+      // Towering South-to-North alpine fortress ridge flanked by deep mist gorges!
+      const rise = clamp((2400 - z) / 4800, 0, 1) * 175
+      const ridgeDist = abs(x - sin(z * 0.0009 + phase) * 420)
+      const gorge = ease((ridgeDist - 420) / 760)
+      const karst = n2 > 0.62 ? (n2 - 0.62) * 290 : 0
+      h = 20 + rise - gorge * 125 + karst + (n1 - 0.45) * 80
+      h = terrace(h, 12, 0.68)
+      wall = 12
+      mat = gorge > 0.65 ? 5 : 6
+    } else if (realm === 2) {
+      // Colossal 2.4km sunken astral caldera crater ringed by stepped temple walls!
+      const r = hypot(x, z)
+      const crater = ease((r - 1200) / 1150)
+      const northRise = clamp((1600 - z) / 3800, 0, 1) * 75
+      h = 22 + crater * 88 + northRise + (n1 - 0.45) * 48
+      h = terrace(h, 14, 0.7)
+      wall = 12
+      mat = r < 680 ? 10 : r > 1850 ? 6 : 8
+    } else {
+      // Turquoise mirror-sea archipelago: low mirror sea floor + tall sculpted ziggurat islands!
+      const seaLevel = -2
+      const rise = clamp((x + 2500) / 5000, 0, 1) * 88
+      const islandNoise = n1 * 0.85 + n2 * 0.35
+      h = islandNoise > 0.56 ? seaLevel + (islandNoise - 0.56) * 240 + rise * 0.4 : -22 + islandNoise * 12
+      if (h > seaLevel + 2) h = terrace(h, 12, 0.78)
+      wall = 12
+      mat = h > seaLevel + 3 ? 6 : 5
+    }
+
+    // 3. Stamp Monumental Citadel Districts (crisp stepped flat plateaus!)
+    for (let i = 0; i < districts.length; i++) {
+      const dt = districts[i]
+      let dist
+      if (dt.shape === 'disc') dist = hypot(x - dt.x, z - dt.z)
+      else dist = max(abs(x - dt.x), abs(z - dt.z))
+      const outer = dt.r + 120
+      if (dist > outer) continue
+      const k = 1 - ease((dist - dt.r) / 120)
+      const dh = dt.y - h
+      // Inside plateau: crisp flat stepped terraces around the grand plaza!
+      if (dist <= dt.r) {
+        h = dt.y
+        mat = dist > dt.r - 18 ? 10 : dt.mat
+        wall = dt.wall
+      } else {
+        const stepped = mix(h, dt.y, k)
+        h = mix(stepped, terrace(stepped, 8, 0.72), 0.7)
+        if (dh > 0 && k > 0.35) wall = dt.wall
+      }
+    }
+
+    // 4. Stamp Sweeping Grand Paved Stone Highways / Causeways connecting all districts!
+    for (let i = 0; i < roads.length; i++) {
+      const rd = roads[i]
+      const { d: segD, t } = segInfo(x, z, rd.x0, rd.z0, rd.x1, rd.z1)
+      const outer = rd.hw + 32
+      if (segD > outer) continue
+      // Lookup endpoint heights cleanly from district centers
+      const y0 = districtY(rd.x0, rd.z0), y1 = districtY(rd.x1, rd.z1)
+      const targetY = mix(y0, y1, ease(t))
+      if (segD <= rd.hw) {
+        h = targetY
+        mat = 7 // gleaming flagstone road!
+        wall = 12
+      } else {
+        const k = 1 - ease((segD - rd.hw) / 32)
+        h = max(h, mix(h, targetY - 1.2, k))
+        if (k > 0.5) wall = 12
+      }
+    }
+
+    if (edge < 260) {
+      h = mix(bottom - 10, h, outsideFade)
+    }
+    return { h, mat, wall }
+  }
+
+  function districtY(x, z) {
+    let best = 40, bd = Infinity
+    for (const dt of districts) {
+      const dd = hypot(x - dt.x, z - dt.z)
+      if (dd < bd) { bd = dd; best = dt.y }
+    }
+    return best
+  }
+
+  // ---- Spatial-Hashed Strokes Overlay (exact sub-grid carving anywhere in 24 km²!) ----
+  const CELL = 16
+  const strokeGrid = new Map()
+  const cracks = new Map()
+  const dirty = new Set()
+  const touchedChunks = new Set()
+
+  function gridKey(cx, cz) { return cx + ',' + cz }
+  function chunkKey(cx, cy, cz) { return cx + ',' + cy + ',' + cz }
+  function indexStroke(data) {
+    const [ax, , az, bx, , bz, r] = data
+    const pad = r + 1.5
+    const x0 = floor((min(ax, bx) - pad) / CELL), x1 = floor((max(ax, bx) + pad) / CELL)
+    const z0 = floor((min(az, bz) - pad) / CELL), z1 = floor((max(az, bz) + pad) / CELL)
+    for (let cz = z0; cz <= z1; cz++)
+      for (let cx = x0; cx <= x1; cx++) {
+        const k = gridKey(cx, cz)
+        let list = strokeGrid.get(k)
+        if (!list) { list = []; strokeGrid.set(k, list) }
+        list.push(data)
+      }
+  }
+
+  function isHardSlate(x, y, z) {
+    return hash3(floor(x / 6), floor(y / 5), floor(z / 6), seedN + 503) > 0.88
+  }
+
+  function materialAt(x, y, z, baseInfo = null) {
+    const info = baseInfo || macroInfo(x, z)
+    const depth = info.h - y
+    if (depth >= BEDROCK_DEPTH || y <= bottom + 14) return 11 // Unbreakable bedrock!
+    if (depth < 1.1) return info.mat
+    // Deterministic 3D mineral veins anywhere across 4km×6km!
+    const vh = hash3(floor(x / 3.2), floor(y / 2.6), floor(z / 3.2), seedN + 211)
+    if (depth > 2.2 && vh > 0.94) return 2 // gold ore!
+    if (depth > 3.2 && vh > 0.89 && vh <= 0.94) return 3 // heal crystal!
+    if (depth > 4.2 && vh > 0.855 && vh <= 0.89) return 4 // explosive red crystal!
+    if (depth > 3.5 && isHardSlate(x, y, z)) return 9 // cracked hard slate!
+    if (depth < 3.6) return info.wall
+    return depth > 14 ? 8 : 1
+  }
+
+  function strokeEdge(data, x, y, z) {
+    const [ax, ay, az, bx, by, bz, r, , base] = data
+    const u = bx - ax, v = by - ay, w = bz - az
+    const inv = 1 / (u * u + v * v + w * w || 1)
+    const t = clamp(((x - ax) * u + (y - ay) * v + (z - az) * w) * inv, 0, 1)
+    const dx = x - (ax + u * t), dy = y - (ay + v * t), dz = z - (az + w * t)
+    return max(sqrt(dx * dx + dy * dy + dz * dz) - r, base - y)
+  }
+
   function sample(x, y, z) {
-    const a = x * 2.5 + 64,
-      b = y * 2.5 + 80,
-      c = z * 2.5 + 64
-    if (a < 0 || a >= 128 || b < 0 || b >= 128 || c < 0 || c >= 128) return -4
-    const i = a | 0,
-      j = b | 0,
-      k = c | 0,
-      t = i + N * j + slab * k,
-      u = a - i,
-      v = b - j,
-      f = c - k
-    const p = mix(mix(field[t], field[t + 1], u), mix(field[t + N], field[t + N + 1], u), v)
-    const s = t + slab
-    const q = mix(mix(field[s], field[s + 1], u), mix(field[s + N], field[s + N + 1], u), v)
-    return mix(p, q, f)
+    if (abs(x) > halfX || abs(z) > halfZ || y < bottom - 2 || y > top + 4) return -4
+    const info = macroInfo(x, z)
+    let f = info.h - y
+    // Unbreakable bedrock seal: strokes can never carve deeper than BEDROCK_DEPTH or bottom + 14.
+    if (f >= BEDROCK_DEPTH || y <= bottom + 14) return f
+    const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
+    if (list) {
+      for (let i = 0; i < list.length; i++) {
+        const edge = strokeEdge(list[i], x, y, z)
+        if (edge < f) f = edge
+      }
+    }
+    return f
   }
   const get = (x, y, z) => sample(x, y, z) > 0
-  function surface(x, z, from = 18) {
-    let y = min(from, 18.95),
-      a = sample(x, y, z)
+
+  function surface(x, z, from = top - 0.1) {
+    if (abs(x) > halfX || abs(z) > halfZ) return bottom - 1
+    const info = macroInfo(x, z)
+    const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
+    // Fast path: 99.99% of untouched 24 km² returns exact analytic height in O(1)!
+    if (!list) return info.h <= from + 0.05 ? info.h : info.h
+    // When carved strokes exist nearby, scan accurately with step refinement!
+    let y = min(from, max(info.h + 0.2, from))
+    let a = sample(x, y, z)
     if (a > 0) {
-      // find the top of the contiguous rock when the query starts just below it
-      for (let i = 0; i < 5 && a > 0; i++) {
+      for (let i = 0; i < 6 && a > 0; i++) {
         y += STEP
         a = sample(x, y, z)
       }
-      if (a > 0) return from
+      if (a > 0) return y
     }
-    for (let j = Math.floor((y - 0.00001) * 2.5); j >= -80; j--) {
-      const b = sample(x, j * STEP, z)
-      if (b > 0) return mix(y, j * STEP, a / (a - b))
-      y = j * STEP
+    const yFloor = max(bottom, info.h - 48)
+    for (let cy = y - STEP; cy >= yFloor; cy -= STEP) {
+      const b = sample(x, cy, z)
+      if (b > 0) return mix(y, cy, a / (a - b))
+      y = cy
       a = b
     }
-    return -33
+    return max(bottom, info.h - BEDROCK_DEPTH)
   }
-  // Long slopes, wind-carved rim and a deep crescent-shaped ravine. Spawn and
-  // shrine keep a clear approach while side ridges move with each new island.
-  field.fill(-4)
-  for (let k = 1; k < 128; k++)
-    for (let i = 1; i < 128; i++) {
-      const x = (i - 64) * STEP,
-        z = (k - 64) * STEP,
-        r = sqrt(x * x + z * z)
-      const side = 22.8 + sin(z * 0.42 + phase) * 1.1 + cos(x * 0.53 - drift) * 0.8 - r
-      if (side < -1.5) continue
-      const sx = x * m
-      const lane = sin(z * 0.54 + 0.3) * 1.55
-      const cliff = ease((abs(sx - lane) - 4.8) / 7)
-      const wave = sin(x * 0.44 + phase) * 1.4 + sin(z * 0.5 + drift) * 1.3 + sin(x * 0.21 + z * 0.7)
-      let h = 4.38 + 0.18 * sin(z * 0.93 + x * 0.3) + 0.25 * sin(x * 1.1) - 0.07 * (z - 14)
-      h += wave * ease((abs(x) - 1) / 8) + 0.45 * sin(z * 0.58) * cliff
-      h += cliff * (2.5 + 2.5 * cos(z * 0.32 + phase)) + 0.5 * ease((-z - 10) / 8) * wave
-      const gorge =
-        ease((10.9 - z + 0.7 * cos(x * 0.88)) / 4.1) *
-        ease((z + 4 + sin(x * 0.76)) / 4.6) *
-        ease((9 - abs(sx - 0.9 * cos(z))) / 4)
-      h -= gorge * 12.7
-      h = mix(h, 5.35 + 0.18 * cos(x * 0.7), ease((7.6 - abs(x)) / 4) * ease((-z - 2) / 4))
-      const bottom = -30.74 + max(0, r - 8) * 0.69 + sin(x * 0.71 + drift) * 0.48 + cos(z * 0.61) * 0.68
-      for (let j = 1; j < 124; j++) {
-        const y = (j - 80) * STEP,
-          t = index(i, j, k)
-        const edge = side - max(0, 1 - y) * 0.17 + 0.35 * sin(x * 0.75 + y * 0.9 + z * 0.34)
-        field[t] = min(edge, y - bottom, (h - y) * (gorge > 0.025 && gorge < 0.98 ? 0.62 : 1))
-        const path = abs(sx - lane * 0.55) < 1.15 + 0.22 * sin(2 * z + x) && z < 17
-        material[t] = h - y < 0.57 && h > 0 ? (path ? 7 : 6) : h - y < 2.4 && y > -3 ? 1 : y < -8 ? 8 : 5
-      }
-    }
-  // Smooth CSG volumes. Ellipsoids are bounded locally, keeping generation linear.
-  function body(cx, cy, cz, rx, ry, rz, kind, op, blend = 0.6) {
-    const span = min(rx, ry, rz),
-      rim = 1 + (blend + 0.75) / span
-    const l = max(1, Math.floor((cx - rx * rim) * 2.5 + 64)),
-      r = min(127, Math.ceil((cx + rx * rim) * 2.5 + 64))
-    const b = max(1, Math.floor((cy - ry * rim) * 2.5 + 80)),
-      t = min(127, Math.ceil((cy + ry * rim) * 2.5 + 80))
-    const a = max(1, Math.floor((cz - rz * rim) * 2.5 + 64)),
-      e = min(127, Math.ceil((cz + rz * rim) * 2.5 + 64))
-    for (let k = a; k <= e; k++)
-      for (let j = b; j <= t; j++) {
-        const v = ((k - 64) * STEP - cz) / rz,
-          u = ((j - 80) * STEP - cy) / ry
-        for (let i = l; i <= r; i++) {
-          const dx = ((i - 64) * STEP - cx) / rx,
-            q = index(i, j, k)
-          const s = (1 - sqrt(dx * dx + v * v + u * u)) * span
-          if (op === 2) {
-            if (s > 0 && field[q] > -0.4) material[q] = kind
-            continue
-          }
-          const f = field[q]
-          if (op === 1) {
-            if (s > f && s > -0.44) material[q] = kind === 6 && u < 0.47 ? 5 : kind
-            field[q] = union(f, s, blend)
-          } else field[q] = -union(-f, s, blend)
-        }
-      }
+
+  function freshAt(x, y, z) {
+    const k = floor(x / 0.75) + ',' + floor(y / 0.75) + ',' + floor(z / 0.75)
+    return cracks.get(k) || 0
   }
-  // Stone ribs form a natural arch. Add open sky between the stepping stones.
-  for (let j = 0; j <= 11; j++) {
-    const a = (Math.PI * j) / 11
-    body(
-      (8 + 4.05 * cos(a)) * m,
-      2.9 + sin(a) * 6.3,
-      1.5 + cos(a) * 1.4,
-      1.63,
-      2.55,
-      2.62,
-      j > 1 && j < 10 ? 6 : 5,
-      1,
-      0.8,
-    )
-  }
-  const perches = [
-    [-1.1 * m, 4.63, 6.48, 2.02],
-    [2.06 * m, 5.65, 2.38, 1.91],
-    [-3.85 * m, 6.52, 1.62, 1.85],
-    [-6.4 * m, 7.5, -2.65, 2.04],
-  ]
-  for (const [x, y, z, r] of perches) {
-    body(x, y - 2.15, z, r, 2.15, r * 0.93, 6, 1)
-    body(x + 0.25, y - 3.15, z - 0.35, r * 0.64, 1.95, r * 0.68, 5, 1)
-  }
-  // Enclosed grottoes, winding tunnels, and mineral deposits below the path.
-  holes.push(
-    [0, -5.3, 14, 5.35, 3.7, 5.85],
-    [0, -5.4, -7, 6, 3.4, 6],
-    [-11 * m, -5.7, 5, 5, 4, 5],
-    [11 * m, -6, 3, 5.6, 3.65, 6.4],
-    [-1, -15, 10, 7.1, 3.8, 6.7],
-    [-8 * m, -16, -6, 6.1, 3.8, 6],
-    [8 * m, -15, -6, 6, 4.2, 6],
-    [0, -24.75, 0, 9.3, 3.5, 10],
-  )
-  for (let i = 0; i < 9; i++) {
-    const t = i * 2.4 + phase,
-      r = 9 + random() * 6
-    holes.push([
-      cos(t) * r,
-      -7 - random() * 13,
-      sin(t) * r,
-      3 + random() * 2,
-      2.1 + random() * 1.3,
-      3.25 + random() * 2.7,
-    ])
-  }
-  for (const h of holes) body(...h, 0, 0, 0.8)
-  for (const [i, k] of [
-    [0, 2],
-    [0, 3],
-    [1, 2],
-    [1, 3],
-    [3, 6],
-    [4, 5],
-    [5, 6],
-    [5, 7],
-    [4, 7],
-  ]) {
-    const a = holes[i],
-      b = holes[k]
-    for (let j = 1; j < 16; j++) {
-      const f = j / 16
-      body(
-        mix(a[0], b[0], f) + sin(f * Math.PI * 2) * 1.4,
-        mix(a[1], b[1], f),
-        mix(a[2], b[2], f),
-        1.86,
-        1.9,
-        1.8,
-        0,
-        0,
-        0.28,
-      )
-    }
-  }
-  for (let n = 0; n < 360; n++) {
-    const x = random() * 39 - 19.5,
-      y = random() * 29 - 27,
-      z = random() * 39 - 19.5
-    if (y > -12 && Math.hypot(x, z - 14) < 3.7) continue
-    const roll = random(),
-      mat = roll < 0.31 ? 2 : roll < 0.53 ? 3 : roll < 0.72 ? 4 : roll < 0.92 ? 9 : 10
-    body(x, y, z, 1 + random() * 1.27, 0.64 + random(), 0.85 + random(), mat, 2)
-  }
-  for (const q of [
-    [0, 1.68, 14, 2],
-    [3, 2.2, 11, 3],
-    [3.6, -6.3, 12, 4],
-    [-3, -8.5, 13, 3],
-    [-1, -10, 14, 2],
-    [-3, 2.2, 7, 2],
-    [5, 7, 2, 2],
-    [2, 2, -6, 3],
-    [0.8, -18, 10, 4],
-    [1, 3.2, 11, 2],
-  ]) {
-    const [x, y, z, k] = q
-    body(x, y, z, 1.15, 0.75, 1.32, k, 2)
-  }
-  function plant(kind, x, z, scale, turn = random() * 6) {
-    const y = surface(x, z)
-    if (y > 0.1) decor.push({ kind, x, y: y - 0.045, z, scale, turn })
-  }
-  for (const side of [-1, 1]) {
-    plant('lantern', side * 2.93, 11, 0.95)
-    plant('lantern', side * 3.4, -6, 1.14)
-    plant('flag', side * 5.1, 12.1, 0.99, -side * 0.6)
-    plant('flag', side * 4.9, -7.3, 1.15, -side * 0.7)
-    plant('sakura', side * 9.7, -9, 1.82)
-    plant('pine', side * 9.5, 8, 1.1)
-  }
-  plant('sakura', -6.7, 11.4, 1.4)
-  plant('maple', 7.15, 12, 1.42)
-  plant('sakura', -5.9 * m, -2.55, 0.85)
-  for (let j = 0; j < 50; j++) {
-    const a = j * 2.4,
-      r = 13 + random() * 8,
-      x = cos(a) * r,
-      z = sin(a) * r
-    if (Math.abs(x) < (z > 9 ? 10 : 7.5)) continue
-    plant(random() > 0.63 ? 'sakura' : 'pine', x, z, 0.66 + random() * 0.91)
-  }
-  for (let i = 0; i < 360; i++) {
-    const a = random() * 6.28,
-      r = 2 + random() * 18
-    const x = i < 66 ? (i % 2 ? 1 : -1) * (1.44 + random() * 4.2) : r * cos(a),
-      z = i < 66 ? 9 + random() * 6 : r * sin(a)
-    if (abs(x) < 1.5) continue
-    plant(random() > 0.12 ? 'grass' : 'rocks', x, z, 0.57 + random() * 0.7)
-  }
-  // Sweep a sphere along a segment. Both ends remain sub-grid, so even two
-  // cuts less than a sample apart can give visibly different silhouettes.
+
   function edit(data, record) {
     const [ax, ay, az, bx, by, bz, r, strength, base] = data
-    const u = bx - ax,
-      v = by - ay,
-      w = bz - az,
-      inv = 1 / (u * u + v * v + w * w || 1)
-    const low = (a, b, h = 64) => max(1, Math.floor((min(a, b) - r - 0.67) * 2.5 + h))
-    const high = (a, b, h = 64) => min(127, Math.ceil((max(a, b) + r + 0.67) * 2.5 + h))
-    const x0 = low(ax, bx),
-      x1 = high(ax, bx),
-      z0 = low(az, bz),
-      z1 = high(az, bz),
-      y0 = low(ay, by, 80),
-      y1 = high(ay, by, 80)
-    let volume = 0,
-      crack = 0,
-      changed = false,
-      blast
-    const counts = Array(11).fill(0)
-    for (let k = z0; k <= z1; k++)
-      for (let j = y0; j <= y1; j++)
-        for (let i = x0; i <= x1; i++) {
-          const x = (i - 64) * STEP,
-            y = (j - 80) * STEP,
-            z = (k - 64) * STEP
-          const a = x - ax,
-            b = y - ay,
-            c = z - az,
-            t = min(1, max(0, (a * u + b * v + c * w) * inv))
-          const l = a - u * t,
-            o = b - v * t,
-            p = c - w * t
-          const edge = Math.fround(max(sqrt(l * l + o * o + p * p) - r, base - y))
-          if (edge > 0.64) continue
-          const q = index(i, j, k),
-            f = field[q],
-            kind = material[q]
+    const pad = r + 1.1
+    const x0 = floor((min(ax, bx) - pad) / CHUNK_STEP) * CHUNK_STEP
+    const x1 = ceil((max(ax, bx) + pad) / CHUNK_STEP) * CHUNK_STEP
+    const y0 = max(bottom, floor((min(ay, by) - pad) / CHUNK_STEP) * CHUNK_STEP)
+    const y1 = min(top, ceil((max(ay, by) + pad) / CHUNK_STEP) * CHUNK_STEP)
+    const z0 = floor((min(az, bz) - pad) / CHUNK_STEP) * CHUNK_STEP
+    const z1 = ceil((max(az, bz) + pad) / CHUNK_STEP) * CHUNK_STEP
+    let volume = 0, crack = 0, bedrock = 0, changed = false, blast = null
+    const counts = Array(13).fill(0)
+    const cellVol = CHUNK_STEP ** 3
+
+    for (let z = z0; z <= z1; z += CHUNK_STEP)
+      for (let x = x0; x <= x1; x += CHUNK_STEP) {
+        const info = macroInfo(x, z)
+        if (y0 > info.h + 1) continue
+        for (let y = y0; y <= min(y1, info.h + 0.8); y += CHUNK_STEP) {
+          const edge = strokeEdge(data, x, y, z)
+          if (edge > 0.65) continue
+          const f = sample(x, y, z)
           if (f <= edge) continue
-          if (kind === 9 && edge <= 0 && f > 0 && fresh[q] < 2 && strength < 3) {
-            fresh[q] = min(2, fresh[q] + strength)
+          const kind = materialAt(x, y, z, info)
+          if (kind === 11) {
+            if (edge <= 0 && f > 0) bedrock++
+            continue
+          }
+          const ck = floor(x / 0.75) + ',' + floor(y / 0.75) + ',' + floor(z / 0.75)
+          const st = cracks.get(ck) || 0
+          if (kind === 9 && edge <= 0 && f > 0 && st < 2 && strength < 3) {
+            cracks.set(ck, min(2, st + strength))
             crack++
             changed = true
             continue
@@ -315,27 +565,106 @@ export function makeLand(seed, d, strokes = []) {
             counts[kind]++
             if (kind === 4 && !blast) blast = { x, y, z }
           }
-          volume += (ease((f + 0.2) * 2.5) - ease((edge + 0.2) * 2.5)) * 0.064
-          field[q] = edge
-          if (kind !== 9 || strength >= 3 || edge <= 0) fresh[q] = 3
+          volume += (ease((f + 0.3) * 1.5) - ease((edge + 0.3) * 1.5)) * cellVol
+          cracks.set(ck, 3)
           changed = true
         }
-    if (!changed) return null
-    if (record) {
-      strokes.push(data)
-      for (let k = max(0, z0 - 2) >> 4; k <= min(127, z1 + 2) >> 4; k++)
-        for (let j = max(0, y0 - 2) >> 4; j <= min(127, y1 + 2) >> 4; j++)
-          for (let i = max(0, x0 - 2) >> 4; i <= min(127, x1 + 2) >> 4; i++) dirty.add(i + j * 8 + k * 64)
-    }
-    return { volume, counts, blast, crack, kind: counts.indexOf(max(...counts)) || 5 }
+      }
+    if (!changed) return bedrock > 0 ? { volume: 0, counts, blast: null, crack: 0, bedrock, kind: 11 } : null
+    indexStroke(data)
+    const c0x = floor((x0 - 2) / CHUNK_SPAN), c1x = floor((x1 + 2) / CHUNK_SPAN)
+    const c0y = floor((y0 - 2) / CHUNK_SPAN), c1y = floor((y1 + 2) / CHUNK_SPAN)
+    const c0z = floor((z0 - 2) / CHUNK_SPAN), c1z = floor((z1 + 2) / CHUNK_SPAN)
+    for (let cz = c0z; cz <= c1z; cz++)
+      for (let cy = c0y; cy <= c1y; cy++)
+        for (let cx = c0x; cx <= c1x; cx++) {
+          const k = chunkKey(cx, cy, cz)
+          touchedChunks.add(k)
+          if (record) dirty.add(k)
+        }
+    if (record) strokes.push(data)
+    return { volume, counts, blast, crack, bedrock, kind: counts.indexOf(max(...counts)) || 5 }
   }
-  function cut(a, b, r, strength = 1, base = -35) {
+
+  function cut(a, b, r, strength = 1, base = bottom - 5) {
     const data = [a.x, a.y, a.z, b.x, b.y, b.z, r, strength, base].map(round)
     if (!data.every(Number.isFinite) || r <= 0 || r > 6) return null
+    if (abs(data[0]) > halfX + 6 || abs(data[3]) > halfX + 6 || abs(data[2]) > halfZ + 6 || abs(data[5]) > halfZ + 6) return null
     return edit(data, true)
   }
+
+  // Exact XZ stroke overlap query so Ring 0 punches ONLY quads literally inside a carved crater/hole!
+  function hasStrokeAt(x, z, pad = 1.2) {
+    const x0 = floor((x - pad - 6) / CELL), x1 = floor((x + pad + 6) / CELL)
+    const z0 = floor((z - pad - 6) / CELL), z1 = floor((z + pad + 6) / CELL)
+    for (let cz = z0; cz <= z1; cz++)
+      for (let cx = x0; cx <= x1; cx++) {
+        const list = strokeGrid.get(gridKey(cx, cz))
+        if (!list) continue
+        for (let i = 0; i < list.length; i++) {
+          const [ax, , az, bx, , bz, sr] = list[i]
+          if (segInfo(x, z, ax, az, bx, bz).d < max(0.15, sr - 0.95 + pad * 0.2)) return true
+        }
+      }
+    return false
+  }
+
+  // Replay saved strokes deterministically!
   for (const s of strokes) edit(s, false)
-  return { sample, get, surface, cut, field, material, fresh, dirty, holes, decor, mirror, perches }
+
+  // Materialize checkpoint & landmark Y heights cleanly from analytic terrain
+  checkpoints.forEach((cp) => { cp.y = macroInfo(cp.x, cp.z).h })
+  geysers.forEach((gy) => { gy.y = macroInfo(gy.x, gy.z).h })
+  ruins.forEach((r) => { if (r.kind !== 'astralRing') r.y = macroInfo(r.x, r.z).h })
+
+  // Place landmark trees/lanterns around spawn & gate (general world flora streams dynamically in garden.js!)
+  for (const dt of [districts[0], districts[districts.length - 1]]) {
+    for (let i = 0; i < 8; i++) {
+      const a = (i / 8) * Math.PI * 2 + 0.3
+      const rad = 36 + (i % 2) * 18
+      const px = dt.x + cos(a) * rad, pz = dt.z + sin(a) * rad
+      decor.push({ kind: i % 2 ? 'lantern' : 'flag', x: px, y: macroInfo(px, pz).h - 0.05, z: pz, scale: 1.65, turn: a })
+    }
+  }
+
+  return {
+    realm,
+    halfX,
+    halfZ,
+    widthKm: bounds.widthKm,
+    depthKm: bounds.depthKm,
+    bottom,
+    top,
+    seed: seedN,
+    sample,
+    get,
+    surface,
+    cut,
+    macroInfo,
+    materialAt,
+    freshAt,
+    hasStrokeAt,
+    dirty,
+    touchedChunks,
+    districts,
+    roads,
+    bridges,
+    stairs,
+    ruins,
+    water,
+    checkpoints,
+    geysers,
+    holes,
+    decor,
+    spawn,
+    gatePos,
+    jadeSpots,
+    chestSpots,
+    potionSpots,
+    enemySpots,
+    perches: jadeSpots.slice(0, 4).map((q) => [q.x, macroInfo(q.x, q.z).h, q.z, 2]),
+    mirror: 1,
+  }
 }
 
 export function attach(w) {
@@ -345,16 +674,19 @@ export function attach(w) {
   }
   return w.land
 }
-export function resetBody(p, at) {
+
+export function resetBody(p, at, yaw = Math.PI) {
   Object.assign(p, {
-    ...at,
+    x: at.x,
+    y: at.y,
+    z: at.z,
     jumpBuffer: 0,
     wallKick: 0,
     stepLift: 0,
     coyote: 0,
     climbing: false,
     doubleReady: true,
-    ang: Math.PI,
+    ang: yaw,
     grounded: true,
     vx: 0,
     vy: 0,
@@ -374,12 +706,14 @@ export function resetBody(p, at) {
     boring: 0,
     boreTime: 0,
     fly: 0,
+    sprint: 0,
     mineExit: false,
   })
 }
+
 export function generate(p, d, seed) {
   const w = {
-    version: 4,
+    version: 6,
     p,
     d,
     seed,
@@ -387,66 +721,45 @@ export function generate(p, d, seed) {
     time: 0,
     boss: d % 3 === 0,
     gate: null,
+    checkpoint: null,
+    lit: [0],
     jade: 0,
     open: false,
     shots: [],
     enemies: [],
     drops: [],
     yaw: 0,
-    pitch: 0.312,
+    pitch: 0.22,
   }
   const t = attach(w),
-    random = rng(seed + 7157),
-    m = t.mirror
-  const point = (x, z, y) => ({ x, y: t.surface(x, z, y), z })
-  w.gate = point(0, -8.2)
-  const start = point(0, 14)
-  function place(kind, x, z, from) {
-    const q = point(x, z, from)
-    if (
-      q.y <= BOTTOM ||
-      t.get(x, q.y + 1, z) ||
-      w.drops.some((b) => Math.hypot(x - b.x, z - b.z, q.y - b.y) < 1.16)
-    )
-      return
+    random = rng(seed + 7157)
+  const point = (x, z) => ({ x, y: t.surface(x, z), z })
+
+  w.gate = point(t.gatePos.x, t.gatePos.z)
+  const start = point(t.spawn.x, t.spawn.z)
+  const aimYaw = Math.atan2(w.gate.x - start.x, start.z - w.gate.z)
+  w.yaw = aimYaw
+  w.checkpoint = { ...start }
+
+  function place(kind, x, z) {
+    const q = point(x, z)
+    if (q.y <= t.bottom + 2 || w.drops.some((b) => hypot(x - b.x, z - b.z) < 4)) return
     w.drops.push({ ...q, kind })
   }
   if (!w.boss) {
-    for (const i of [1, 3]) {
-      const [x, , z] = t.perches[i]
-      place('jade', x, z)
-    }
-    place('jade', 0, 14, -5)
-    place('jade', -9 * m, -6, -16)
-    place('jade', 10 * m, 3, -6)
+    for (const s of t.jadeSpots) place('jade', s.x, s.z)
   }
-  place('chest', -3.8, 11.4)
-  place('chest', 3.3, 14, -5)
-  place('chest', 0, 9, -15)
-  place('chest', 1.5, -1, -24)
-  place('potion', -3, -8)
-  place('potion', -3.3, 14, -5)
-  for (let i = 0; i < 9; i++) {
-    const a = i * 2.4 + random(),
-      r = 9 + random() * 9,
-      x = sin(a) * r,
-      z = cos(a) * r
-    if (Math.hypot(x, z - 14) > 6) place(i % 2 ? 'potion' : 'chest', x, z)
-  }
-  function spawn(kind, x, z, from, elite = false) {
-    const q = point(x, z, from)
-    if (
-      q.y <= BOTTOM ||
-      t.get(x, q.y + 1.4, z) ||
-      (q.y > 0 && Math.hypot(x, z - 14) < 5) ||
-      w.enemies.some((a) => Math.hypot(x - a.x, z - a.z, q.y - a.y) < 1.55)
-    )
-      return
+  for (const s of t.chestSpots) place('chest', s.x, s.z)
+  for (const s of t.potionSpots) place('potion', s.x, s.z)
+
+  function spawnEnemy(kind, x, z, elite = false) {
+    const q = point(x, z)
+    if (q.y <= t.bottom + 2) return
     const pressure = max(0, d - 3) / (d + 6)
     const hp = Math.round(
-      { bat: 27, mushroom: 45, oni: 56, boss: 318 }[kind] *
+      { bat: 28, mushroom: 46, oni: 58, boss: 360 }[kind] *
         (1 + pressure * (kind === 'boss' ? 3 : 1.15)) *
-        (1 + (d - 1) * 0.28) *
+        (1 + (d - 1) * 0.25) *
         (elite ? 1.8 : 1),
     )
     w.enemies.push({
@@ -455,7 +768,7 @@ export function generate(p, d, seed) {
       hp,
       max: hp,
       elite,
-      ang: random() - 0.5,
+      ang: random() * 6.283,
       cd: 1 + random(),
       wind: 0,
       stun: 0,
@@ -466,28 +779,14 @@ export function generate(p, d, seed) {
       vz: 0,
     })
   }
-  if (w.boss) spawn('boss', 0, -6)
-  else {
-    spawn('oni', 0.7, -5)
-    spawn('mushroom', -4.56, -6.5)
+  if (w.boss) {
+    const bx = mix(w.gate.x, start.x, 0.015)
+    const bz = mix(w.gate.z, start.z, 0.015)
+    spawnEnemy('boss', bx, bz)
   }
-  spawn('bat', -3.85 * m, 1.62)
-  // First throw can hit the sentry and carve a path through its perch.
-  spawn('oni', t.perches[0][0], t.perches[0][2])
-  spawn('oni', 4, 14, -5)
-  spawn('mushroom', -3, 12, -5)
-  spawn('bat', 2.5, 9, -15)
-  for (let i = 0; i < min(23, 14 + d); i++) {
-    const a = i * 2.4,
-      rad = 9 + random() * 9
-    spawn(
-      ['oni', 'mushroom', 'bat'][i % 3],
-      cos(a) * rad,
-      sin(a) * rad,
-      i % 3 === 2 ? -7 : undefined,
-      d >= 2 && random() < 0.22,
-    )
+  for (const [kind, x, z] of t.enemySpots) {
+    spawnEnemy(kind, x, z, d >= 2 && random() < 0.25)
   }
-  resetBody(p, start)
+  resetBody(p, start, Math.PI - aimYaw)
   return w
 }

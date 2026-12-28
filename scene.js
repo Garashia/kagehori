@@ -2,6 +2,8 @@ import { section } from './cutaway.js?v=6'
 import { flair } from './flair.js?v=6'
 import { landscape } from './land.js?v=6'
 import { garden } from './garden.js?v=6'
+import { buildMonuments } from './monuments.js?v=6'
+import { buildVista } from './vista.js?v=6'
 import { ray } from './motion.js?v=6'
 import { sky, horizon } from './sky.js?v=6'
 import { SoftwareView } from './software.js?v=6'
@@ -11,11 +13,12 @@ import { zone, dist, TAU, clamp } from './core.js?v=6'
 
 const C = (c) => new T.Color(c),
   rand = Math.random
+// [ambTop, ambBot, sunCol, rimCol, caveFog, beaconTint]
 const palettes = [
-  [0x273e54, 0x673842, 0x986045, 0x188177, 0x031633, 0x55dfff],
-  [0x48303d, 0x8c413b, 0xd77343, 0xbb4931, 0x300e29, 0xff9842],
-  [0x413359, 0x704462, 0xad6687, 0x75489b, 0x200d36, 0xe775ff],
-  [0x345268, 0x50607a, 0x7894a4, 0x63aac1, 0x061934, 0x67f6f9],
+  [0xfff0d4, 0x457382, 0xffd196, 0x52ffd8, 0x162436, 0xffcc55], // 0: Amber Quarry
+  [0xdff7ed, 0x2a6168, 0xfff0c7, 0xff5e7e, 0x102136, 0x6bffd1], // 1: Jade Sky-Citadel
+  [0xf0d6ff, 0x3b2069, 0xf2c2ff, 0x4bf0f5, 0x120a2e, 0x66f5ff], // 2: Amethyst Astral
+  [0xfffcf2, 0x245bc2, 0xfff5db, 0x38f2e8, 0x0f204a, 0xffd85e], // 3: Porcelain Cobalt
 ]
 function bevel() {
   const a = [],
@@ -242,12 +245,12 @@ function daylight(view, angle) {
   const cave = view.dark
   const fog = C(horizon(biome)).lerp(C(palettes[biome][4]), cave)
   sc.fog.color.copy(fog)
-  sc.fog.near = 16 - 10 * cave
-  sc.fog.far = 49 - 28 * cave
-  view.ambient.intensity = 1.77 - 0.82 * cave
-  view.sun.intensity = 2.14 - 1.21 * cave
-  view.lamp.intensity = 2 + 13 * cave
-  view.rim.intensity = 0.78 + 0.55 * cave
+  sc.fog.near = 480 - 466 * cave
+  sc.fog.far = 6200 - 6140 * cave
+  view.ambient.intensity = 1.65 - 0.78 * cave
+  view.sun.intensity = 2.05 - 1.15 * cave
+  view.lamp.intensity = 1.5 + 14 * cave
+  view.rim.intensity = 0.85 + 0.55 * cave
   if (cave === 1) {
     sc.background = fog
     sc.userData.skyCanvas = null
@@ -305,7 +308,7 @@ export class View {
           antialias: true,
           powerPreference: 'high-performance',
         })
-    this.camera = new T.PerspectiveCamera(58, 1, 0.055, 110)
+    this.camera = new T.PerspectiveCamera(58, 1, 0.22, 9800)
     geos.light = gradient()
     geos.shadow = new T.MeshBasicMaterial({
       transparent: true,
@@ -360,6 +363,8 @@ export class View {
   setup(w) {
     if (this.scene) {
       this.terrain.dispose()
+      this.monuments?.dispose()
+      this.vista?.dispose()
       this.sun.shadow.dispose()
       cleanup(this.scene)
     }
@@ -373,36 +378,34 @@ export class View {
     this.biome = zone(w.d)
     this.sky = sky(this.biome)
     this.skyKey = ''
+    const pal = palettes[this.biome]
     const sc = (this.scene = new T.Scene())
-    sc.fog = new T.Fog(0xffe9cc, 16, 49)
-    this.ambient = new T.HemisphereLight(0xfff4e7, 0x8a99cb, 1.56)
+    sc.fog = new T.Fog(horizon(this.biome), 480, 6200)
+    this.ambient = new T.HemisphereLight(pal[0], pal[1], 1.6)
     sc.add(this.ambient)
-    this.sun = new T.DirectionalLight(0xffe3b0, 2.12)
-    this.sun.castShadow = true
-    this.sun.shadow.mapSize.set(1024, 1024)
+    this.sun = new T.DirectionalLight(pal[2], 2.05)
+    this.sun.castShadow = !this.software
+    this.sun.shadow.mapSize.set(2048, 2048)
     Object.assign(this.sun.shadow.camera, {
-      left: -16,
-      right: 16,
-      top: 16,
-      bottom: -16,
-      near: 0.5,
-      far: 62,
+      left: -38,
+      right: 38,
+      top: 38,
+      bottom: -38,
+      near: 1,
+      far: 140,
     })
-    this.sun.shadow.normalBias = 0.032
-    this.sun.shadow.bias = -0.00032
+    this.sun.shadow.normalBias = 0.05
+    this.sun.shadow.bias = -0.0004
     sc.add(this.sun, this.sun.target)
-    this.rim = new T.DirectionalLight(0x83ddff, 0.86)
-    this.rim.position.set(3, 6, -7)
+    this.rim = new T.DirectionalLight(pal[3], 0.85)
+    this.rim.position.set(12, 18, -22)
     sc.add(this.rim)
-    this.lamp = new T.PointLight(0xffc589, 12, 9, 1.52)
+    this.lamp = new T.PointLight(0xffcf94, 10, 14, 1.5)
     sc.add(this.lamp)
-    // Keep one flash light ready so a blast doesn't rebuild shaders mid-frame.
-    this.flash = new T.PointLight(0xff7621, 0, 7, 1.6)
+    this.flash = new T.PointLight(0xff7621, 0, 11, 1.6)
     sc.add(this.flash)
     this.terrain = landscape(w, w.land)
     sc.add(this.terrain.group)
-    // A circular cutaway follows the hero inside rock. Let the camera cross
-    // terrain freely. No visibility edits are ever written to the density field.
     this.lens = { value: 0 }
     const landMat = this.terrain.material
     const base = landMat.onBeforeCompile
@@ -424,21 +427,22 @@ export class View {
       }`,
         )
     }
-    this.terrain.group.children.forEach((c) => {
-      c.castShadow = true
-    })
+    this.monuments = buildMonuments(w, w.land)
+    sc.add(this.monuments.group)
+    this.vista = buildVista(this.biome, w.seed)
+    sc.add(this.vista.group)
     this.green = garden(w)
     sc.add(this.green)
     this.torii = shrine(sc)
     this.torii.position.set(w.gate.x, w.gate.y, w.gate.z)
-    this.torii.scale.setScalar(1.89)
+    this.torii.scale.setScalar(6.5)
     this.torii.traverse((o) => {
       if (o.isMesh) o.castShadow = true
     })
-    this.portal = glow(this.torii, 0x00ffce, 0, 1, 0, 3, 1)
-    this.portalRing = ring(this.torii, 1.48, 0x40ffda, 1, 0.095)
+    this.portal = glow(this.torii, 0x00ffce, 0, 1, 0, 3.8, 1)
+    this.portalRing = ring(this.torii, 1.55, 0x40ffda, 1, 0.11)
     this.portalRing.position.y = 0.25
-    this.flame = new T.PointLight(0xff6819, 12, 5, 1.55)
+    this.flame = new T.PointLight(0xff6819, 14, 18, 1.5)
     this.flame.position.set(0, 1.6, 0.71)
     this.torii.add(this.flame)
     this.section = section(sc, w.land, this.software)
@@ -453,43 +457,13 @@ export class View {
     this.air = 0
     this.rocks = new T.Group()
     sc.add(this.rocks)
-    for (const h of w.land.holes) {
-      for (let j = 0; j < 3; j++) {
-        const t = j * 2.1 + h[0],
-          x = Math.round(h[0] + Math.cos(t) * h[3] * 0.72) + 0.5,
-          z = Math.round(h[2] + Math.sin(t) * h[5] * 0.72) + 0.5
-        const y = w.land.surface(x, z, h[1])
-        if (y < -32 || w.land.get(x, y + 1, z)) continue
-        const cluster = new T.Group()
-        this.rocks.add(cluster)
-        cluster.position.set(x, y, z)
-        for (let i = -1; i <= 1; i++) {
-          const ht = i === 0 ? 1.28 : 0.73
-          const a = mesh(
-            cluster,
-            geos.shaft,
-            mat(i === 0 ? 0x1ba5c0 : 0x1971b2),
-            i * 0.21,
-            ht * 0.41,
-            0,
-            0.18,
-            ht,
-            0.18,
-          )
-          a.rotation.z = -i * 0.42
-          const b = mesh(cluster, geos.spike, mat(0x80ffff, false), i * 0.38, ht, 0, 0.18, 0.35, 0.18)
-          b.rotation.z = -i * 0.42
-        }
-        glow(cluster, 0x23ddff, 0, 0.95, 0, 3.9, 0.74)
-      }
-    }
     const geo = new T.BufferGeometry(),
       pos = []
-    for (let i = 0; i < 850; i++) pos.push(rand() * 44 - 22, rand() * 42 - 31, rand() * 44 - 22)
+    for (let i = 0; i < 600; i++) pos.push(rand() * 64 - 32, rand() * 32 - 8, rand() * 64 - 32)
     geo.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
     this.dust = new T.Points(
       geo,
-      new T.PointsMaterial({ size: 0.045, color: 0xffdb77, transparent: true, opacity: 0.8 }),
+      new T.PointsMaterial({ size: 0.085, color: pal[5], transparent: true, opacity: 0.72 }),
     )
     this.dust.userData.dispose = true
     sc.add(this.dust)
@@ -765,7 +739,8 @@ export class View {
       }
     for (const q of live) {
       const g = this.entities.get(q) || this.add(q, bombs.includes(q))
-      g.visible = dist(q, p) < (this.software ? 22 : 30) && Math.abs(q.y - p.y) < (this.software ? 13 : 21)
+      const farEnt = this.software ? 48 : 85
+      g.visible = q === p || q.kind === 'boss' || (Math.hypot(q.x - p.x, q.z - p.z) < farEnt && Math.abs(q.y - p.y) < 42)
       if (!g.visible) continue
       g.position.set(q.x, q.y - (q.stepLift || 0) * 0.52, q.z)
       if (g.body) {
@@ -800,7 +775,7 @@ export class View {
         const n = new T.Vector3(gx, Math.max(0.035, gy), gz).normalize()
         g.blob.quaternion.setFromUnitVectors(new T.Vector3(0, 0, 1), n)
         g.blob.position.y = ground + 0.024 - g.position.y
-        g.blob.visible = ground > -33 && q.y - ground < 10
+        g.blob.visible = ground > (t.bottom ?? -80) && q.y - ground < 10
         if (hero) {
           if (this.aimBomb && !g.held) {
             g.held = litBomb(a.userData.arm)
@@ -823,7 +798,7 @@ export class View {
           }
           g.marker.quaternion.copy(g.blob.quaternion)
           g.marker.position.y = ground + 0.036 - g.position.y
-          g.marker.visible = !p.grounded && ground > -33
+          g.marker.visible = !p.grounded && ground > (t.bottom ?? -80)
           a.rotation.z = p.dash ? -0.21 : 0
           a.visible = p.inv <= 0 || p.inv > 0.4 || Math.sin(time * 45) > -0.52
         } else {
@@ -862,10 +837,11 @@ export class View {
     }
     this.portal.visible = this.portalRing.visible = open
     this.flame.color.setHex(open ? 0x3fffca : 0xff6819)
-    this.flame.intensity = 14 + Math.sin(time * 6)
-    this.dust.position.y = Math.sin(time) * 0.2
-    this.dust.position.x = Math.sin(time * 0.5) * 0.45
-    this.flow(dt, p)
+    this.flame.intensity = 16 + Math.sin(time * 6)
+    this.dust.position.set(p.x + Math.sin(time * 0.4) * 1.4, p.y + Math.sin(time * 0.7) * 0.6, p.z)
+    this.monuments?.update(time, this.w)
+    this.vista?.update(time)
+    this.green?.userData.updateStream?.(p.x, p.z)
     this.lamp.position.set(p.x, p.y + 1.78, p.z + 0.12)
     for (let i = this.fx.length - 1; i >= 0; i--) {
       const f = this.fx[i]
@@ -879,20 +855,9 @@ export class View {
     const w = this.w,
       land = w.land
     this.sun.target.position.set(p.x, p.y, p.z)
-    this.sun.position.set(p.x - 12, p.y + 23, p.z + 9)
+    this.sun.position.set(p.x - 28, p.y + 52, p.z + 24)
     const changed = land.dirty.size
     this.terrain.update(p.x, p.y, p.z)
-    for (const c of this.terrain.group.children) {
-      if (!c.visible) continue
-      const v = c.position,
-        d = dist(v, p)
-      if (this.software && (d > 36 || (p.y < -5 && d > 23))) c.visible = false
-      if (p.y > 1 && v.y < -10 && d > 23) c.visible = false
-    }
-    if (changed)
-      this.terrain.group.children.forEach((o) => {
-        o.castShadow = true
-      })
     if (land.get(p.x, p.y + 2, p.z)) this.lamp.position.y = p.y + 1.1
     this.shake *= Math.exp(-dt * 15)
     if (this.shake < 0.00005) this.shake = 0
@@ -903,12 +868,8 @@ export class View {
     const rise = !p.grounded && p.vy > 1 && w.pitch > 0.15 && !w.looking ? 0.14 : 0
     const target = diving ? 1.02 : p.vy < -14 && !w.looking ? 0.97 : w.pitch + rise
     this.pitchSmooth += (target - this.pitchSmooth) * (1 - Math.exp(-dt * (w.looking ? 24 : 9)))
-    // Raise the view and swing over the right shoulder so the reticle
-    // doesn't sit on the ninja's head. Preserve the throw's actual angle.
     this.shoulder += ((this.aimBomb ? 1 : 0) - this.shoulder) * (1 - Math.exp(-dt * 17))
     if (this.title || !dt || this.shoulder < 0.001) this.shoulder = 0
-    // Reveal close enemies above the hood, without fighting the player's
-    // camera when aiming a throw, looking around or actively burrowing.
     let closeFight = 0
     if (!this.title && !diving && !p.boring && !this.aimBomb && !w.looking) {
       for (const e of enemies)
@@ -920,6 +881,13 @@ export class View {
     }
     this.duel += (closeFight - this.duel) * (1 - Math.exp(-dt * (closeFight > this.duel ? 8 : 5)))
     if (this.title || this.duel < 0.001) this.duel = 0
+    // Dynamic sprint FOV kick makes Gale-Run across 4km×6km feel thrilling!
+    const baseFov = Math.min(77, 56 + Math.max(0, 1 - innerWidth / innerHeight) * 38)
+    const targetFov = baseFov + (p.sprint || 0) * 14
+    if (Math.abs(this.camera.fov - targetFov) > 0.05) {
+      this.camera.fov = targetFov
+      this.camera.updateProjectionMatrix()
+    }
     const shoulder = this.shoulder,
       angle = 0.325 * shoulder
     const b = clamp(
@@ -930,23 +898,23 @@ export class View {
     const ux = -Math.sin(a) * Math.cos(b) * Math.cos(angle) + Math.cos(a) * Math.sin(angle),
       uy = Math.sin(b) * Math.cos(angle),
       uz = Math.cos(a) * Math.cos(b) * Math.cos(angle) + Math.sin(a) * Math.sin(angle)
-    this.focusY = dt ? p.y + clamp((this.focusY - p.y) * Math.exp(-dt * 19), -0.23, 0.23) : p.y
+    this.focusY = dt ? p.y + clamp((this.focusY - p.y) * Math.exp(-dt * 19), -0.35, 0.35) : p.y
     const x = p.x,
-      y = this.focusY + 1.02,
+      y = this.focusY + (this.title ? 4.8 : 1.02),
       z = p.z
     const title = !!this.title
     const portrait = innerWidth / innerHeight < 0.955
-    const d = title ? (portrait ? 4.24 : 3.87) : this.distance - (p.y < 0 ? 0.5 : 0)
+    const d = title ? (portrait ? 16 : 14) : this.distance + (p.sprint || 0) * 2.2
     if (title && !portrait)
-      this.camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.174, 0, innerWidth, innerHeight)
+      this.camera.setViewOffset(innerWidth, innerHeight, -innerWidth * 0.14, 0, innerWidth, innerHeight)
     else if (this.camera.view?.enabled) this.camera.clearViewOffset()
-    if (title) this.entities.get(p).body.rotation.y = -0.34 + 0.12 * Math.sin(time * 0.47)
+    if (title) this.entities.get(p).body.rotation.y = Math.PI - a + 0.1 * Math.sin(time * 0.45)
     else if (!dt) this.entities.get(p).body.rotation.y = p.ang
     const shake = this.shake * (rand() - 0.5)
     this.camera.position.set(x + ux * d + shake, y + uy * d + shake, z + uz * d)
     const look =
       b -
-      (title ? (portrait ? 0.005 : 0.047) : 0.098 + 0.049 * shoulder + 0.063 * this.duel * (1 - shoulder))
+      (title ? (portrait ? 0.08 : 0.14) : 0.098 + 0.049 * shoulder + 0.063 * this.duel * (1 - shoulder))
     this.camera.rotation.set(-look, -a, 0, 'YXZ')
     if (shoulder) {
       this.camera.rotateY(0.168 * shoulder)
@@ -954,17 +922,17 @@ export class View {
     }
     this.camera.updateMatrixWorld()
     const hit = ray(land, p.x, p.y + 0.92, p.z, ux, uy, uz, d + 0.18)
-    const roof = ray(land, p.x, p.y + 0.89, p.z, 0, 1, 0, 4.1)
-    const covered = !!(hit || roof || p.y < 1.5)
+    const roof = ray(land, p.x, p.y + 0.89, p.z, 0, 1, 0, 5.5)
+    const surfH = land.macroInfo ? land.macroInfo(p.x, p.z).h : p.y
+    const underground = !!(roof && p.y < surfH - 2.2)
     this.close = !!hit
-    this.dark = clamp((2.5 - p.y) / 7 + (covered ? 0.26 : 0), 0, 1)
+    this.dark = underground ? clamp((surfH - 2.0 - p.y) / 8, 0.3, 1) : 0
+    this.flow(dt, p, underground)
     this.lens.value = hit || roof ? d - 0.58 : 0
     this.scene.userData.cutDepth = this.lens.value
     this.section(this.camera, this.lens.value, changed, p)
     this.cameraDistance = d
     this.entities.get(p).visible = true
-    // Avoid a close, inactive enemy filling the screen as the camera rotates
-    // past it. The small hysteresis prevents popping at the edge of the ninja.
     for (const e of enemies) {
       const g = this.entities.get(e)
       if (!g.visible || e.front || e.flight) {
@@ -984,37 +952,8 @@ export class View {
           Math.hypot(dx - ux * along, dy - uy * along, dz - uz * along) < radius)
       if (g.occluding) g.visible = false
     }
-    for (const plant of this.green.children) {
-      const v = plant.position
-      const size = ['maple', 'sakura', 'pine'].includes(plant.name) ? 6 : plant.name === 'flag' ? 3 : 1
-      const far = size === 1 ? 16 : this.software ? 28 : 43
-      plant.visible = land.get(v.x, v.y - 0.02, v.z) !== 0 && dist(v, p) < far && p.y > -7
-      if (!plant.visible) continue
-      if (this.lens.value && size === 1 && (v.x - x) * ux + (v.y - y) * uy + (v.z - z) * uz > 0.5) {
-        plant.visible = false
-        continue
-      }
-      if (size === 1) continue
-      const along = (v.x - x) * ux + (v.z - z) * uz
-      if (
-        along > 0 &&
-        along < d + 1.5 &&
-        Math.hypot(v.x - x - ux * along, v.z - z - uz * along) < size * 0.4 &&
-        v.y < y + uy * along + 1 &&
-        v.y + size * plant.scale.y > y + uy * along - 1
-      )
-        plant.visible = false
-    }
-    for (const c of this.rocks.children) {
-      const v = c.position
-      c.visible = dist(v, p) < 14 && !!land.get(v.x, v.y - 0.1, v.z)
-    }
-    this.torii.position.y = gate.y
-    this.torii.visible = !(
-      Math.abs(this.camera.position.z - gate.z) < 1.7 &&
-      Math.abs(this.camera.position.x - gate.x) < 3.5 &&
-      Math.abs(this.camera.position.y - gate.y - 3) < 3.4
-    )
+    this.torii.position.set(gate.x, gate.y, gate.z)
+    this.torii.visible = true
     daylight(this, look)
     this.renderer.render(this.scene, this.camera)
   }

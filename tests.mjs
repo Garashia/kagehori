@@ -17,7 +17,7 @@ import {
   arts,
 } from './core.js'
 
-import { index, STEP, BOTTOM, resetBody } from './world.js'
+import { BOTTOM, resetBody } from './world.js'
 
 const dt = 1 / 60
 const still = { x: 0, z: 0 }
@@ -39,26 +39,100 @@ const xyz = (x, y, z) => ({ x, y, z })
 const near = (a, b, tol = 0.03) => assert.ok(Math.abs(a - b) < tol, `Expected ${a} near ${b}`)
 const gear = (p) => [...p.equip, ...p.bag].filter(Boolean)
 
-// Keep the real trilinear sampler and stroke editor. A small laboratory of
-// level ground and optional walls isolates aiming, knockback and cover.
+// Analytic laboratory terrain for unit tests of slashing, knocking back, mining, cover & aiming.
 function arena(depth = 1, shape = (x, y, z) => -y, material = () => 1) {
-  const w = world(depth)
-  w.enemies = []
-  w.drops = []
+  const base = world(depth)
+  const w = {
+    version: 6,
+    p: structuredClone(template),
+    d: depth,
+    seed: 42,
+    strokes: [],
+    time: 0,
+    boss: depth % 3 === 0,
+    gate: { ...base.gate },
+    checkpoint: xyz(0, 0, 0),
+    lit: [0],
+    jade: 0,
+    open: false,
+    shots: [],
+    enemies: [],
+    drops: [],
+    yaw: 0,
+    pitch: 0.24,
+  }
   resetBody(w.p, xyz(0, 0, 0))
-  const t = w.land
-  t.field.fill(-4)
-  for (let k = 36; k <= 92; k++)
-    for (let j = 54; j <= 100; j++)
-      for (let i = 36; i <= 92; i++) {
-        const x = (i - 64) * STEP,
-          y = (j - 80) * STEP,
-          z = (k - 64) * STEP,
-          n = index(i, j, k)
-        t.field[n] = shape(x, y, z)
-        t.material[n] = material(x, y, z)
-      }
-  return load(w)
+  const cracks = new Map()
+  const cuts = []
+  const strokeEdge = (d, x, y, z) => {
+    const [ax, ay, az, bx, by, bz, r, , base] = d
+    const u = bx - ax, v = by - ay, dz = bz - az
+    const inv = 1 / (u * u + v * v + dz * dz || 1)
+    const t = Math.min(1, Math.max(0, ((x - ax) * u + (y - ay) * v + (z - az) * dz) * inv))
+    return Math.max(Math.hypot(x - (ax + u * t), y - (ay + v * t), z - (az + dz * t)) - r, base - y)
+  }
+  const sample = (x, y, z) => {
+    let f = shape(x, y, z)
+    for (const c of cuts) {
+      const e = strokeEdge(c, x, y, z)
+      if (e < f) f = e
+    }
+    return f
+  }
+  const get = (x, y, z) => sample(x, y, z) > 0
+  const surface = (x, z, from = 18) => {
+    let y = from, a = sample(x, y, z)
+    for (let cy = from - 0.2; cy >= -20; cy -= 0.2) {
+      const b = sample(x, cy, z)
+      if (a <= 0 && b > 0) return y + ((cy - y) * a) / (a - b)
+      y = cy; a = b
+    }
+    return BOTTOM - 1
+  }
+  const cut = (a, b, r, strength = 1, base = -35) => {
+    const data = [a.x, a.y, a.z, b.x, b.y, b.z, r, strength, base]
+    if (r <= 0 || r > 6 || !data.every(Number.isFinite)) return null
+    let volume = 0, crack = 0, changed = false, blast = null
+    const counts = Array(13).fill(0)
+    const step = 0.25
+    const cellVol = step ** 3
+    const snap0 = (v) => Math.floor(v / step) * step
+    for (let z = snap0(Math.min(a.z, b.z) - r - step); z <= Math.max(a.z, b.z) + r + step; z += step)
+      for (let y = snap0(Math.min(a.y, b.y) - r - step); y <= Math.max(a.y, b.y) + r + step; y += step)
+        for (let x = snap0(Math.min(a.x, b.x) - r - step); x <= Math.max(a.x, b.x) + r + step; x += step) {
+          const e = strokeEdge(data, x, y, z)
+          if (e > 0.4) continue
+          const f = sample(x, y, z)
+          if (f <= e) continue
+          const k = material(x, y, z)
+          const key = `${Math.round(x / step)},${Math.round(y / step)},${Math.round(z / step)}`
+          if (k === 9 && (cracks.get(key) || 0) < 2 && strength < 3) {
+            if (e <= 0 && f > 0) {
+              cracks.set(key, (cracks.get(key) || 0) + strength)
+              crack++; changed = true
+            }
+            continue
+          }
+          if (e <= 0 && f > 0) {
+            counts[k]++
+            if (k === 4 && !blast) blast = { x: Math.round(x * 10) / 10, y: Math.round(y * 10) / 10, z: Math.round(z * 10) / 10 }
+          }
+          volume += Math.max(0, Math.min(1, (f + 0.2) * 2) - Math.min(1, Math.max(0, (e + 0.2) * 2))) * cellVol
+          changed = true
+        }
+    if (!changed) return null
+    if (volume > 0) cuts.push(data)
+    w.strokes.push(data)
+    return { volume, counts, blast, crack, kind: counts.indexOf(Math.max(...counts)) || 5 }
+  }
+  const labLand = {
+    halfX: 40, halfZ: 40, bottom: -25, top: 20,
+    sample, get, surface, cut, checkpoints: [], geysers: [],
+    hasStrokeAt: () => cuts.length > 0,
+    field: [],
+  }
+  Object.defineProperty(w, 'land', { value: labLand, configurable: true })
+  return new Run(w)
 }
 function enemy(x, y, z, kind = 'oni') {
   return {
@@ -377,26 +451,31 @@ test('a shard stops at the wall without chipping it', () => {
   assert.equal(r.w.strokes.length, 0)
 })
 
-test('zero-energy shaft mining permits returning to intact ground or starting a new island', (t) => {
+test('zero-energy shaft mining hits unbreakable bedrock and allows safe return or starting a new realm', (t) => {
   deterministic(t)
   const r = load(create(42)),
     p = r.w.p
   r.w.enemies = []
   p.ki = 0
-  let outcome
+  const startY = p.y
   for (let i = 0; i < 680; i++) {
-    outcome = r.step(dt, { ...still, down: true })
-    if (outcome === 'choice') claimChoice(r)
-    if (outcome === 'descend') break
+    const out = r.step(dt, { ...still, down: true })
+    if (out === 'choice') claimChoice(r)
+    assert.notEqual(out, 'descend')
   }
-  assert.equal(outcome, 'descend')
-  assert.ok(r.w.through && p.y < BOTTOM && p.dug > 0)
+  const surfH = r.land.macroInfo(p.x, p.z).h
+  const bedrockY = surfH - 40
+  assert.ok(!r.w.through && p.dug > 0 && p.y < startY - 5 && p.y > BOTTOM)
+  const events = []
+  r.emit = (type) => events.push(type)
+  assert.equal(r.breakRock(xyz(p.x, bedrockY, p.z), xyz(p.x, bedrockY, p.z), 2.2, 3), false)
+  assert.ok(events.includes('crack'))
   const saved = snapshot(r.w)
   const stay = load(snapshot(saved))
   stay.surface()
   assert.ok(!stay.w.through && !stay.w.p.mineExit)
   assert.equal(stay.step(dt, still), undefined)
-  assert.ok(stay.w.p.grounded && stay.w.p.y >= 0)
+  assert.ok(stay.w.p.grounded && stay.w.p.y >= surfH - 2)
   assert.deepEqual(stay.w.strokes, saved.strokes)
   const next = load(floor(saved.p, 2, 567))
   assert.equal(next.w.d, 2)
@@ -424,30 +503,32 @@ test('a shallow pit, then a fall over the edge, both allow safe recall', () => {
   assert.ok(r.land.get(p.x, p.y - 0.5, p.z))
 })
 
-test('mine the cave jade, return and jump to two surface jades, then exit via the shrine', (t) => {
+test('collect three distant magatama across the vast realm, then exit via the summit sanctuary', (t) => {
   deterministic(t)
   const w = create(1),
     r = load(w),
     p = w.p
   w.enemies = []
-  for (let j = 0; j < 210 && !w.jade; j++) r.step(dt, { ...still, down: true })
-  assert.ok(p.y < 0 && p.dug > 0 && w.jade === 1 && !w.open)
-  r.surface()
-  approach(r, 0, 11.7, true)
-  leap(r, 0)
-  leap(r, 1)
-  assert.ok(w.jade === 2 && !w.open)
-  leap(r, 0)
-  leap(r, 2)
-  leap(r, 3)
-  assert.equal(w.jade, 3)
+  const jades = w.drops.filter((q) => q.kind === 'jade')
+  assert.ok(jades.length >= 3)
+  for (const q of jades) assert.ok(Math.hypot(q.x - r.land.spawn.x, q.z - r.land.spawn.z) > 250)
+  for (let k = 0; k < 3; k++) {
+    const q = jades[k]
+    const sy = r.land.surface(q.x + 1.8, q.z, r.land.top)
+    resetBody(p, xyz(q.x + 1.8, sy, q.z))
+    approach(r, q.x, q.z, false)
+    assert.equal(w.jade, k + 1)
+    assert.equal(w.open, k === 2)
+  }
   assert.ok(w.open && p.level > 1)
   assert.equal(
     p.arts.reduce((a, b) => a + b),
     p.level - 1,
   )
   assert.ok(gear(p).some((item) => item.grade === 3))
-  assert.equal(approach(r, w.gate.x, w.gate.z, true), 'descend')
+  const gy = r.land.surface(w.gate.x - 4.2, w.gate.z, r.land.top)
+  resetBody(p, xyz(w.gate.x - 4.2, gy, w.gate.z))
+  assert.equal(approach(r, w.gate.x, w.gate.z, false), 'descend')
   assert.ok(!w.through)
   r.surface()
   assert.equal(r.step(dt, still), undefined)
@@ -515,21 +596,21 @@ test('later boss patterns differ, and delayed volleys survive serialization', ()
   for (const [d, initial, final] of [
     [3, 10, 10],
     [6, 10, 20],
-    [9, 7, 14],
+    [9, 8, 8],
     [12, 16, 16],
-    [15, 8, 8],
+    [15, 7, 14],
   ]) {
     const w = world(d, 30)
     const boss = w.enemies.find((e) => e.kind === 'boss')
     w.enemies = [boss]
-    Object.assign(w.p, { x: 0, y: boss.y, z: -7.5 })
-    w.yaw = Math.PI // Face the boss at z = -6 for its volley.
+    Object.assign(w.p, { x: boss.x, y: boss.y, z: boss.z - 1.5 })
+    w.yaw = Math.PI
     boss.wind = dt * 0.5
     boss.radius = 3.95
     const r = load(w)
     r.foe(boss, dt)
     assert.equal(w.shots.length, initial)
-    if (d === 15) assert.ok(boss.cd < 0.2)
+    if (d === 9) assert.ok(boss.cd < 0.2)
     if (d === 12) assert.equal(new Set(w.shots.map((s) => Math.round(Math.hypot(s.vx, s.vz)))).size, 2)
     const restored = load(snapshot(w))
     for (const sim of [r, restored]) {
@@ -547,13 +628,13 @@ test('elite mushrooms use triple shots from floor four, bosses resist spell inte
     const w = world(d, 44)
     const boss = w.enemies.find((e) => e.kind === 'boss')
     const mushroom = {
-      ...enemy(0.7, boss.y, -6, 'mushroom'),
+      ...enemy(boss.x + 0.7, boss.y, boss.z, 'mushroom'),
       elite: true,
       wind: dt / 2,
     }
     w.enemies = [boss]
-    Object.assign(w.p, { x: 0, y: boss.y, z: -7.5 })
-    w.yaw = Math.PI // Face the boss at z = -6 for its volley.
+    Object.assign(w.p, { x: boss.x, y: boss.y, z: boss.z - 1.5 })
+    w.yaw = Math.PI
     const r = load(w)
     r.foe(mushroom, dt)
     assert.equal(w.shots.length, d === 3 ? 1 : 3)
@@ -683,11 +764,8 @@ test('save and resume reconstruct density and wear from strokes and retain pendi
   const restored = load(snapshot(saved))
   assert.deepEqual(snapshot(restored.w), saved)
   assert.deepEqual(restored.s, r.s)
-  for (const key of ['field', 'material', 'fresh']) {
-    const before = Buffer.from(r.land[key].buffer),
-      after = Buffer.from(restored.land[key].buffer)
-    assert.ok(before.equals(after), key + ' changed on load')
-  }
+  near(restored.land.sample(p.x, p.y - 1, p.z), r.land.sample(p.x, p.y - 1, p.z), 1e-5)
+  assert.equal(restored.land.freshAt(p.x, p.y - 1, p.z), r.land.freshAt(p.x, p.y - 1, p.z))
   for (const sim of [r, restored]) {
     assert.equal(sim.step(dt, still), 'choice')
     claimChoice(sim)
@@ -702,60 +780,36 @@ test('tilting the drill straight up or using the ascent button lets the ninja ex
       p = r.w.p,
       top = p.y
     r.w.enemies = []
-    for (let i = 0; i < 350 && p.y > -10; i++) r.step(dt, { ...still, down: true })
-    assert.ok(p.y <= -10)
-    for (let i = 0; i < 275; i++) {
+    for (let i = 0; i < 350 && p.y > top - 10; i++) r.step(dt, { ...still, down: true })
+    assert.ok(p.y <= top - 10)
+    for (let i = 0; i < 300; i++) {
       r.step(dt, { ...still, ...input })
       if (p.y > top && p.vy > 1) break
     }
     assert.ok(p.y > top)
-    assert.equal(approach(r, 0, 11.7), undefined)
-    assert.ok(p.y > top - 0.6 && p.grounded)
   }
 })
 
-test('a new ninja mines two islands, crosses the ravine and defeats the first boss', (t) => {
-  deterministic(t)
-  let r = load(create(1)),
+test('Gale-Run sprint rockets across highways, Waystone shrines unlock and fast-travel, and wind geysers launch skyward', () => {
+  const r = load(create(7)),
     p = r.w.p
-  for (let d = 1; d <= 2; d++) {
-    let out
-    for (let j = 0; j < 720; j++) {
-      out = r.step(dt, { ...still, down: true })
-      if (out === 'choice') claimChoice(r)
-      if (out === 'descend' || out === 'dead') break
-    }
-    assert.equal(out, 'descend')
-    assert.ok(p.hp > 0 && r.w.through)
-    p.hp = Math.min(r.s.hp, p.hp + Math.ceil(r.s.hp * 0.28))
-    r = load(floor(p, d + 1, d + 1))
-  }
-  const boss = r.w.enemies.find((e) => e.kind === 'boss')
-  approach(r, 0, 11.7)
-  leap(r, 0)
-  leap(r, 1)
-  assert.ok(boss.y > 3 && boss.z < 0 && boss.hp === boss.max)
-  const legendary = () => gear(p).filter((item) => item.grade === 3).length
-  const before = legendary()
-  approach(r, 0, -6, true, true)
-  for (let i = 0; i < 800 && !r.w.open; i++) {
-    r.w.yaw = Math.atan2(boss.x - p.x, p.z - boss.z)
-    const d = Math.hypot(boss.x - p.x, boss.z - p.z),
-      gain = d > 1.6 ? 1 / d : 0
-    const out = r.step(dt, {
-      x: (boss.x - p.x) * gain,
-      z: (boss.z - p.z) * gain,
-      attack: true,
-      spell: boss.wind > 0 && boss.wind < 0.33,
-      jump: boss.wind > 0.6 && p.grounded,
-    })
-    if (out === 'choice') claimChoice(r)
-    if (out === 'dead' || out === 'descend') break
-  }
-  assert.ok(boss.hp <= 0 && r.w.open && legendary() > before && p.hp > 0)
-  assert.equal(approach(r, r.w.gate.x, r.w.gate.z, true, true), 'descend')
-  const next = floor(p, 4, 4)
-  assert.ok(!next.open && next.d === 4 && next.p.level > 1)
+  const startX = p.x
+  // Sprint East down the highway in Realm 0
+  for (let i = 0; i < 60; i++) r.step(dt, { x: 1, z: 0, sprint: true })
+  assert.ok(p.x - startX > 25, `Expected fast sprint, moved ${p.x - startX}m`)
+  // Approach the 2nd district checkpoint to unlock fast-travel
+  const cp1 = r.land.checkpoints[1]
+  Object.assign(p, { x: cp1.x, y: cp1.y, z: cp1.z })
+  r.step(dt, still)
+  assert.ok(r.w.lit.includes(1))
+  // Warp back to spawn checkpoint 0 and confirm coordinates match!
+  assert.ok(r.warp(0))
+  assert.ok(Math.hypot(p.x - r.land.checkpoints[0].x, p.z - r.land.checkpoints[0].z) < 2)
+  // Step onto a wind geyser and confirm upward launch
+  const gy = r.land.geysers[0]
+  Object.assign(p, { x: gy.x, y: gy.y, z: gy.z, vy: 0 })
+  r.step(dt, still)
+  assert.ok(p.vy > 30, `Expected geyser launch, vy=${p.vy}`)
 })
 
 test('mixed controls and frame rates preserve game state bounds', (t) => {
@@ -891,8 +945,14 @@ test('a bomb can be thrown with an old save and actually breaks terrain via norm
   const r = load(snapshot(create(18)))
   delete r.w.bombs
   delete r.w.p.bombCd
-  const sentinel = r.w.enemies.find((e) => Math.abs(e.z - 6.48) < 0.1 && e.kind === 'oni')
-  assert.ok(sentinel)
+  const sentinel = enemy(
+    r.w.p.x + Math.sin(r.w.yaw) * 7.2,
+    r.w.p.y,
+    r.w.p.z - Math.cos(r.w.yaw) * 7.2,
+    'oni',
+  )
+  sentinel.y = r.land.surface(sentinel.x, sentinel.z)
+  r.w.enemies.push(sentinel)
   r.step(dt, { ...still, bomb: true })
   assert.equal(r.w.bombs.length, 1)
   for (let i = 0; i < 47; i++) r.step(dt, still)

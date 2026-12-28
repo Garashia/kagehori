@@ -1552,6 +1552,21 @@ h1 {
     0 0 16px 3px #ff971bd6,
     inset 0 0 0 3px #512217;
 }
+#controls #sprint {
+  --tint: #137d8c;
+  --button: #9cfffa;
+  width: 1.05em;
+  height: 1.05em;
+  right: 2.94em;
+  bottom: 2.42em;
+  background: radial-gradient(ellipse at 45% 28%, #158094, #0f3d52 62%, #071929 88%);
+}
+#controls #sprint.pressed {
+  --button: #e8ffff;
+  box-shadow:
+    0 0 16px 3px #3ef2e8d6,
+    inset 0 0 0 3px #0f3d52;
+}
 @media (max-width: 650px) and (max-aspect-ratio: 6/5) {
   #hint {
     bottom: calc(var(--bottom) + var(--unit) * 4.2);

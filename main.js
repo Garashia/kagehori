@@ -29,7 +29,7 @@ const $ = (id) => document.getElementById(id),
     if ($(id).textContent !== String(html)) $(id).textContent = html
   }
 document.querySelectorAll('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
-const key = 'kagehori.v4'
+const key = 'kagehori.v6'
 let preview,
   previewTime = 0,
   state = 'title',
@@ -55,7 +55,7 @@ let input = { x: 0, z: 0 },
   popups = []
 try {
   const s = JSON.parse(localStorage.getItem(key))
-  if (s?.version === 4 && s.p && Array.isArray(s.strokes)) saved = s
+  if (s?.version === 6 && s.p && Array.isArray(s.strokes)) saved = s
   sound = localStorage.getItem(key + '.sound') !== 'off'
 } catch {
   storageOK = false
@@ -225,20 +225,22 @@ function setWorld(w) {
   ready = false
   $('title').hidden = true
   $('hud').hidden = false
-  $('floor').innerHTML = '<strong>第 ' + w.d + ' 島</strong>' + zones[zone(w.d)]
+  $('floor').innerHTML =
+    '<strong>第 ' + w.d + ' 域</strong>' + zones[zone(w.d)] +
+    (w.land?.widthKm ? ' <small>(' + w.land.widthKm + '×' + w.land.depthKm + 'km)</small>' : '')
   $('quest').dataset.key = ''
   resize()
   direct(run, 0)
   hint(
     w.open
-      ? '光る鳥居へ戻れ'
+      ? '遠方の光る鳥居を目指せ（地図から転移可）'
       : w.boss
-        ? '鳥居を守る獄門将軍を倒せ'
+        ? '最奥の神域で待つ獄門将軍を倒せ'
         : w.d === 1
           ? coarse.matches
-            ? '土遁＋左スティックで横穴　爆弾は長押しで狙う'
-            : '<kbd>WASD</kbd> 移動　<kbd>B</kbd> 爆弾・長押しで照準　<kbd>F</kbd> 水平掘り'
-          : '勾玉を3つ集めるか、島の底を掘り抜け',
+            ? '疾走で遠方へ・風柱で上昇　勾玉3つを集めて鳥居へ'
+            : '<kbd>WASD</kbd> 移動　<kbd>Shift</kbd> 疾走（街道加速）　<kbd>M</kbd> 広域地図・転移　<kbd>B</kbd> 爆弾'
+          : '勾玉を3つ集め、遠方の鳥居を目指せ（地図から篝火へ転移可）',
     0,
   )
   if (w.boss && !w.open) audio('boss')
@@ -350,45 +352,44 @@ function help() {
   audio('ui')
   const lines = [
     [
-      'bomb',
-      '<strong>「爆弾」をタップ</strong>で正面に投げる。押したまま指を動かして狙い、離すと投げる。着弾点の地形を半径3.25m削り、敵も吹き飛ばす。弾数は無制限。',
-    ],
-    [
-      'star',
-      '<strong>正面にいる妖だけが近づいて攻撃</strong>する。赤い印が目印。「！」の輪が一周する前に影走りで避けよう。',
-    ],
-    [
-      'pick',
-      '<strong>掘りたい地形をタップ</strong>。手が届く土、石、床、壁、天井を崩せる。左スティックで移動、右側をスワイプして辺りを見渡そう。',
-    ],
-    [
-      'down',
-      '<strong>「土遁」を長押しで水平掘り。</strong> 左スティックを倒した方向、止まっていれば忍者の正面に進む。黄色い矢印が進む方向。土遁の指を上下にずらすと斜めに掘り、元の位置で水平に戻る。足元に縦穴を掘るには<strong>「真下」</strong>。',
-    ],
-    [
-      'jump',
-      '<strong>空中でもう一度跳ぶ</strong>と二段跳び。壁に向かって進むと自動で登り、跳ぶと壁蹴り。深い穴からは一時停止の「地表へ戻る」でも脱出できる。',
+      'dash',
+      '<strong>「疾走」（Shift）</strong>を長押しで高速移動。舗装された街道の上ではさらに加速する。<strong>風柱</strong>に飛び込むと高く吹き上がる。',
     ],
     [
       'jade',
-      '<strong>勾玉5つのうち3つ</strong>で伝説の装備を入手。鳥居から次の島へ。3島ごとに将軍が出現する。島の底まで掘り抜いて先に進むこともできる。',
+      '<strong>4km×6km（または6km×4km）の広大な世界</strong>に散らばる勾玉を3つ集め、遠方（約4.5〜5.1km先）の光る鳥居を目指そう。3域ごとに将軍が出現する。',
+    ],
+    [
+      'book',
+      '<strong>地図（M）</strong>で各地の篝火（転移拠点）と街道を確認できる。一度近づいて解放した篝火には、地図からいつでも転移できる。',
+    ],
+    [
+      'bomb',
+      '<strong>「爆弾」（B）をタップ</strong>で正面に投げる。押したまま狙って離すと着弾点を半径3.25m削り、敵も吹き飛ばす。最深部の盤石は掘れない。',
+    ],
+    [
+      'pick',
+      '<strong>地形をタップ</strong>または<strong>「土遁」（F）長押し</strong>でどこでも穴を掘れる。鉱脈から小判・回復結晶・爆発結晶が出る。',
+    ],
+    [
+      'jump',
+      '<strong>二段跳び・壁登り・壁蹴り</strong>で断崖を越えられる。谷へ落ちた場合は最寄りの篝火へ帰還する。',
     ],
     [
       'slash',
-      '<strong>斬撃を長押し</strong>で三段斬り。三段目で妖を吹き飛ばし、壁にぶつけて追撃。斬撃や忍術、影走りで足場は壊れない。掘った石は最大3つまで忍者の周りを回り、次の斬撃で飛んでいく。',
+      '<strong>斬撃（J）を長押し</strong>で三段斬り。正面にいる妖だけが近づき、警告の輪が一周する前に影走り（K）で避けられる。',
     ],
     [
       'spell',
-      '掘削と斬撃で忍気をためて<strong>忍術</strong>を発動。金鉱は小判、青い結晶は回復、赤い結晶は連鎖爆発を起こす。',
+      '掘削と斬撃で忍気をためて<strong>忍術（L）</strong>を発動。宝箱や敵から装備を集めて強化しよう。',
     ],
-    ['bag', '宝箱は近づくと開く。道具袋で装備を交換・強化。倒れても装備と成長を引き継げる。'],
   ]
   modal(
     'help',
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD で移動、ドラッグか矢印で視点変更。B を押したまま狙って離すと爆弾。クリックで掘削、F 長押しで水平掘り。WASD で進行方向、F を押しながら上下矢印で傾きを調整。F を離すと傾きが戻る。Q で真下、X で真上を掘る。Space で跳ぶ。J で斬撃、K で影走り、L で忍術。R で地表へ。E で装備、M で地図、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD で移動、Shift で疾走、ドラッグか矢印で視点変更。B で爆弾（長押し照準）、クリックまたは F で掘削、Q で真下、X で真上。Space で跳ぶ、J で斬撃、K で影走り、L で忍術。R で篝火へ帰還、E で装備、M で広域地図・転移、Esc で一時停止。</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -716,97 +717,189 @@ function inventory(selected) {
   }
 }
 $('bag').onclick = () => inventory()
+let mapCache = null,
+  mapCacheKey = ''
+const mapPalettes = [
+  { water: '#1a5f6b', low: '#36586e', mid: '#b55e3c', high: '#e89e64', road: '#f8e4b8', rim: '#3ed6ae' },
+  { water: '#123845', low: '#1e4a52', mid: '#2f6e68', high: '#58a696', road: '#e5e9dc', rim: '#e83b64' },
+  { water: '#100826', low: '#2a154f', mid: '#563082', high: '#9b64c4', road: '#f4d8b5', rim: '#4bf0f5' },
+  { water: '#16b5bd', low: '#1c7c99', mid: '#d9cbb8', high: '#fff5e3', road: '#ffa638', rim: '#1d4fb8' },
+]
+function getMapRelief(w) {
+  const k = w.d + ':' + w.seed
+  if (mapCache && mapCacheKey === k) return mapCache
+  const { land } = w
+  const hx = land.halfX || 3000, hz = land.halfZ || 2000
+  const pal = mapPalettes[land.realm ?? 0]
+  const c = document.createElement('canvas')
+  c.width = 240
+  c.height = Math.round(240 * (hz / hx))
+  const ctx = c.getContext('2d')
+  const img = ctx.createImageData(c.width, c.height)
+  const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]
+  const cWater = hex(pal.water), cLow = hex(pal.low), cMid = hex(pal.mid), cHigh = hex(pal.high), cRoad = hex(pal.road)
+  for (let py = 0; py < c.height; py++) {
+    const wz = ((py / c.height) * 2 - 1) * hz
+    for (let px = 0; px < c.width; px++) {
+      const wx = ((px / c.width) * 2 - 1) * hx
+      const info = land.macroInfo ? land.macroInfo(wx, wz) : { h: land.surface(wx, wz), mat: 6 }
+      const t = clamp((info.h + 20) / 230, 0, 1)
+      let rgb
+      if (info.h < 1) rgb = cWater
+      else if (info.mat === 7) rgb = cRoad
+      else if (t < 0.4) rgb = cLow
+      else if (t < 0.72) rgb = cMid
+      else rgb = cHigh
+      const contour = info.h > 1 ? 0.88 + 0.16 * (Math.floor(info.h / 18) % 2) : 1
+      const i = (py * c.width + px) * 4
+      img.data[i] = Math.min(255, rgb[0] * contour)
+      img.data[i + 1] = Math.min(255, rgb[1] * contour)
+      img.data[i + 2] = Math.min(255, rgb[2] * contour)
+      img.data[i + 3] = 255
+    }
+  }
+  ctx.putImageData(img, 0, 0)
+  mapCache = c
+  mapCacheKey = k
+  return c
+}
 function mapWindow() {
   modalParent = state
   audio('ui')
+  const { land, lit = [] } = run.w
+  const sizeLabel = land.widthKm ? land.widthKm + '×' + land.depthKm + 'km' : ''
+  const cpBtns = (land.checkpoints || [])
+    .map((cp, i) => {
+      const active = lit.includes(i)
+      return (
+        '<button class="btn ' + (active ? 'main' : '') + '" data-warp="' + i + '" ' +
+        (active ? '' : 'disabled') + ' style="font-size:12px;padding:6px 10px">' +
+        (active ? '転移: ' : '未解放: ') + safeText(cp.name || '篝火' + (i + 1)) + '</button>'
+      )
+    })
+    .join('')
   modal(
     'map',
-    '第 ' + run.w.d + ' 島　地図',
-    '<canvas id="chart" width="600" height="600"></canvas><p><strong>◆ 勾玉</strong>　<span style="color:#ffa253">■ 宝箱</span>　<span style="color:#4dffde">門 鳥居</span>　<span style="color:#ff6960">● 妖</span>　白 自分</p><div class="row">' +
-      button('mapBack', '閉じる', true) +
-      '</div>',
+    '第 ' + run.w.d + ' 域　' + zones[zone(run.w.d)] + (sizeLabel ? ' <small style="white-space:nowrap;font-size:0.7em;opacity:0.85">(' + sizeLabel + ')</small>' : ''),
+    '<canvas id="chart" width="680" height="440" style="max-width:100%;height:auto;border-radius:10px;border:1px solid #d4b47c55"></canvas>' +
+      '<p style="font-size:13px"><strong>◆ 勾玉</strong>　<span style="color:#4dffde">門 鳥居</span>　<span style="color:#ffe27a">★ 解放済篝火</span>　<span style="color:#fff">▲ 自分</span></p>' +
+      (cpBtns ? '<div class="row" style="flex-wrap:wrap;gap:6px">' + cpBtns + '</div>' : '') +
+      '<div class="row">' + button('mapBack', '閉じる', true) + '</div>',
   )
   drawMap($('chart'))
+  document.querySelectorAll('[data-warp]').forEach((btn) => {
+    btn.onclick = () => {
+      const idx = +btn.dataset.warp
+      if (run.warp(idx)) {
+        audio('return')
+        play()
+      }
+    }
+  })
   $('mapBack').onclick = back
 }
 $('map').onclick = mapWindow
 function drawMap(canvas) {
-  const { land, gate, drops, enemies, p, open, yaw } = run.w,
+  const { land, gate, drops, enemies, p, open, yaw, lit = [] } = run.w,
     ctx = canvas.getContext('2d'),
-    sz = canvas.width,
-    mini = sz < 500
-  ctx.clearRect(0, 0, sz, sz)
+    w = canvas.width,
+    h = canvas.height,
+    mini = w < 400
+  const hx = land.halfX || 3000, hz = land.halfZ || 2000
+  const relief = getMapRelief(run.w)
+  ctx.clearRect(0, 0, w, h)
   ctx.save()
-  ctx.translate(sz * 0.5, sz * 0.5)
-  ctx.rotate(-yaw)
-  const scale = sz / (mini ? 35 : 79)
-  ctx.scale(scale, scale)
-  if (mini) ctx.translate(-p.x, -p.z)
-  const y = p.y
-  const reach = mini ? 19 : 56
-  for (let z = Math.max(-28, Math.floor(p.z) - reach); z < Math.min(28, p.z + reach); z++)
-    for (let x = Math.max(-28, Math.floor(p.x) - reach); x < Math.min(28, p.x + reach); x++) {
-      const wall = land.get(x, y + 1, z)
-      const ground = land.surface(x, z, y + 0.65)
-      if (!wall && ground < -32) continue
-      ctx.fillStyle = wall
-        ? '#786044'
-        : ground < y - 3
-          ? '#18283a'
-          : ground < y - 1
-            ? '#244659'
-            : y < 0
-              ? '#466786'
-              : '#39725d'
-      ctx.beginPath()
-      ctx.arc(x, z, 0.9, 0, TAU)
-      ctx.fill()
+  if (mini) {
+    // Rotating local tactical radar covering 900m × 900m around the player!
+    const viewR = 450
+    const scale = w / (viewR * 2)
+    ctx.translate(w * 0.5, h * 0.5)
+    ctx.rotate(-yaw)
+    ctx.scale(scale, scale)
+    ctx.translate(-p.x, -p.z)
+    ctx.drawImage(relief, -hx, -hz, hx * 2, hz * 2)
+    // Roads
+    ctx.strokeStyle = 'rgba(255,244,210,0.45)'
+    ctx.lineWidth = 22
+    for (const rd of land.roads || []) {
+      ctx.beginPath(); ctx.moveTo(rd.x0, rd.z0); ctx.lineTo(rd.x1, rd.z1); ctx.stroke()
     }
-  function dot(q, c, r, shape = 'circle') {
-    ctx.save()
-    ctx.translate(q.x, q.z)
-    ctx.globalAlpha = Math.abs(q.y - p.y) > 4 ? 0.54 : 1
-    ctx.rotate(yaw)
-    ctx.fillStyle = c
-    ctx.strokeStyle = '#071326'
-    ctx.lineWidth = 0.45
-    ctx.beginPath()
-    if (shape === 'circle') ctx.arc(0, 0, r, 0, TAU)
-    else {
-      if (shape === 'jade') ctx.rotate(0.7854)
-      ctx.rect(-r, -r, r * 2, r * 2)
+    const dot = (q, col, r) => {
+      ctx.fillStyle = col
+      ctx.beginPath(); ctx.arc(q.x, q.z, r, 0, TAU); ctx.fill()
     }
-    ctx.fill()
-    ctx.stroke()
-    ctx.restore()
+    for (const e of enemies) if (Math.hypot(e.x - p.x, e.z - p.z) < 550) dot(e, '#ff5c5c', 18)
+    for (const q of drops) if (q.kind === 'jade' && !open) dot(q, '#ffe454', 34)
+    for (let i = 0; i < (land.checkpoints || []).length; i++) {
+      const cp = land.checkpoints[i]
+      dot(cp, lit.includes(i) ? '#70ffea' : '#aaa', 24)
+    }
+    dot(gate, open ? '#52ffdd' : '#ffaa44', 44)
+    // Player chevron
+    ctx.save(); ctx.translate(p.x, p.z); ctx.rotate(yaw)
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#030818'; ctx.lineWidth = 8
+    ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(24, 24); ctx.lineTo(0, 12); ctx.lineTo(-24, 24); ctx.closePath()
+    ctx.stroke(); ctx.fill(); ctx.restore()
+  } else {
+    // Full 4km×6km / 6km×4km world map!
+    const pad = 18
+    const fit = Math.min((w - pad * 2) / (hx * 2), (h - pad * 2) / (hz * 2))
+    const mw = hx * 2 * fit, mh = hz * 2 * fit
+    const ox = (w - mw) * 0.5, oy = (h - mh) * 0.5
+    ctx.fillStyle = '#091322'
+    ctx.fillRect(0, 0, w, h)
+    ctx.drawImage(relief, ox, oy, mw, mh)
+    const toX = (x) => ox + (x + hx) * fit
+    const toY = (z) => oy + (z + hz) * fit
+    // Roads
+    ctx.strokeStyle = 'rgba(255,244,210,0.55)'
+    ctx.lineWidth = 3.2
+    for (const rd of land.roads || []) {
+      ctx.beginPath(); ctx.moveTo(toX(rd.x0), toY(rd.z0)); ctx.lineTo(toX(rd.x1), toY(rd.z1)); ctx.stroke()
+    }
+    // Waystone Shrines & District Labels
+    ctx.font = 'bold 12px system-ui'
+    ctx.textAlign = 'center'
+    for (let i = 0; i < (land.checkpoints || []).length; i++) {
+      const cp = land.checkpoints[i], active = lit.includes(i)
+      const sx = toX(cp.x), sy = toY(cp.z)
+      ctx.fillStyle = active ? '#73ffea' : '#bbb'
+      ctx.strokeStyle = '#091322'; ctx.lineWidth = 2.5
+      ctx.beginPath(); ctx.arc(sx, sy, active ? 6 : 4.5, 0, TAU); ctx.fill(); ctx.stroke()
+      if (cp.name) {
+        ctx.strokeText(cp.name, sx, sy - 10)
+        ctx.fillStyle = active ? '#fff8d4' : '#cbd4dc'
+        ctx.fillText(cp.name, sx, sy - 10)
+      }
+    }
+    // Magatama
+    for (const q of drops) {
+      if (q.kind !== 'jade' || open) continue
+      const sx = toX(q.x), sy = toY(q.z)
+      ctx.save(); ctx.translate(sx, sy); ctx.rotate(0.7854)
+      ctx.fillStyle = '#ffe454'; ctx.strokeStyle = '#181020'; ctx.lineWidth = 2
+      ctx.fillRect(-5.5, -5.5, 11, 11); ctx.strokeRect(-5.5, -5.5, 11, 11); ctx.restore()
+    }
+    // Goal Torii
+    const gx = toX(gate.x), gy = toY(gate.z)
+    ctx.fillStyle = open ? '#4affdc' : '#ff7b42'
+    ctx.strokeStyle = '#091322'; ctx.lineWidth = 2.5
+    ctx.fillRect(gx - 8, gy - 6, 16, 4); ctx.strokeRect(gx - 8, gy - 6, 16, 4)
+    ctx.fillRect(gx - 6, gy - 2, 4, 10); ctx.fillRect(gx + 2, gy - 2, 4, 10)
+    // Player
+    const px = toX(p.x), py = toY(p.z)
+    ctx.save(); ctx.translate(px, py); ctx.rotate(p.ang + Math.PI)
+    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#091322'; ctx.lineWidth = 2
+    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(7, 7); ctx.lineTo(0, 3); ctx.lineTo(-7, 7); ctx.closePath()
+    ctx.stroke(); ctx.fill(); ctx.restore()
+    // 1 km Scale Bar
+    const barPx = 1000 * fit
+    ctx.fillStyle = '#fff'
+    ctx.fillRect(ox + 14, oy + mh - 20, barPx, 4)
+    ctx.strokeStyle = '#091322'; ctx.lineWidth = 3
+    ctx.strokeText('1 km', ox + 14 + barPx * 0.5, oy + mh - 26)
+    ctx.fillText('1 km', ox + 14 + barPx * 0.5, oy + mh - 26)
   }
-  for (const e of enemies) dot(e, e.elite ? '#f591ff' : '#ff5c5c', e.kind === 'boss' ? 2 : 0.91)
-  for (const q of drops) {
-    if (q.kind === 'jade' && !open) dot(q, '#ffe454', 1.5, 'jade')
-    if (q.kind === 'chest') dot(q, '#ff9734', 1.1, 'chest')
-    if (q.kind === 'potion') dot(q, '#95ffae', 0.73)
-  }
-  ctx.save()
-  ctx.translate(gate.x, gate.z)
-  ctx.rotate(yaw)
-  ctx.fillStyle = open ? '#52ffdd' : '#6bb8b2'
-  ctx.fillRect(-2.45, -1.5, 4.9, 0.65)
-  ctx.fillRect(-2, -0.17, 4, 0.45)
-  for (let x of [-1.3, 1.3]) ctx.fillRect(x - 0.29, -1, 0.58, 3.1)
-  ctx.restore()
-  ctx.translate(p.x, p.z)
-  ctx.rotate(yaw)
-  ctx.beginPath()
-  ctx.moveTo(0, -2.1)
-  ctx.lineTo(1.34, 1.4)
-  ctx.lineTo(0, 0.83)
-  ctx.lineTo(-1.34, 1.4)
-  ctx.closePath()
-  ctx.lineWidth = 0.44
-  ctx.strokeStyle = '#030818'
-  ctx.stroke()
-  ctx.fillStyle = '#fff'
-  ctx.fill()
   ctx.restore()
 }
 function labels(dt) {
@@ -897,8 +990,9 @@ function labels(dt) {
       tip.closePath()
       tip.stroke()
       tip.fill()
+      const dRaw = dist(p, target)
       const label =
-        Math.abs(dy) > 3 ? (dy > 0 ? '↑' : '↓') + Math.abs(dy) + 'm' : Math.ceil(dist(p, target)) + 'm'
+        dRaw >= 1000 ? (dRaw / 1000).toFixed(1) + ' km' : dRaw >= 25 ? Math.ceil(dRaw) + ' m' : Math.abs(dy) > 4 ? (dy > 0 ? '↑' : '↓') + Math.abs(dy) + 'm' : Math.ceil(dRaw) + 'm'
       tip.font = 'bold 12px system-ui'
       tip.textAlign = 'center'
       tip.strokeText(label, 0, 21)
@@ -1114,6 +1208,7 @@ function controls(dt) {
     down: held.down || pressed.KeyQ,
     up: pressed.KeyX,
     dig: held.dig || pressed.KeyF,
+    sprint: held.sprint || pressed.ShiftLeft || pressed.ShiftRight,
     heading,
     tilt: bore?.tilt ?? keyTilt,
     ...queued,
@@ -1223,7 +1318,7 @@ for (const el of [$('stick'), $('stage')]) {
         $('stick').firstChild.removeAttribute('style')
       }
 }
-for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down']) {
+for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down', 'sprint']) {
   const el = $(a)
   el.onpointerdown = (e) => {
     if (state !== 'play' || held[a]) return
@@ -1294,6 +1389,8 @@ addEventListener('keydown', (e) => {
       'KeyE',
       'KeyM',
       'KeyP',
+      'ShiftLeft',
+      'ShiftRight',
     ].includes(k)
   )
     return

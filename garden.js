@@ -135,48 +135,38 @@ function build(kind, season, variant) {
     const pine = kind === 'pine',
       cherry = kind === 'sakura' && season !== 1
     const warm = kind === 'maple' || season === 1
-    const bark =
-      season === 3
-        ? [0x5d5172, 0x4d3b58, 0x76678b]
-        : pine
-          ? [0x583237, 0x37273a, 0x7d4540]
-          : [0x5a3047, 0x38213b, 0x73424c]
-    const palettes =
-      season === 3
-        ? [
-            [0x26517f, 0x427ca6, 0xbef3ff, 0xffffff],
-            [0x5176a8, 0x8fcbef, 0xd7fbff, 0xffffff],
-            [0x24516e, 0x536faf, 0x9ed7ee, 0xeaffff],
-          ]
-        : season === 2
-          ? pine
-            ? [
-                [0x162446, 0x274296, 0x3e73a3, 0x5cc9c4],
-                [0x252265, 0x3558ae, 0x4d80b0, 0x62d2d2],
-                [0x222054, 0x2f4186, 0x6d7ddd, 0xb8d1ff],
-              ]
-            : [
-                [0x68289e, 0x9743c8, 0xf182ef, 0xffc8f6],
-                [0x473087, 0x834dcc, 0xc787fd, 0xe8d4ff],
-                [0x53226d, 0x7a3baf, 0xcc56d6, 0xfba2fb],
-              ]
-          : pine
-            ? [
-                [0x143b4d, 0x166250, 0x329e64, 0x81cd63],
-                [0x133547, 0x145858, 0x178c6d, 0x59c797],
-                [0x113345, 0x175052, 0x228574, 0x45b77a],
-              ]
-            : warm
-              ? [
-                  [0x85123a, 0xc11438, 0xf93c2c, 0xff9832],
-                  [0xaf152e, 0xea3322, 0xff7726, 0xffc147],
-                  [0x8e1937, 0xc01d39, 0xff432c, 0xff9227],
-                ]
-              : [
-                  [0xc34779, 0xf5719b, 0xffb3c5, 0xfff0df],
-                  [0xd85182, 0xff92b6, 0xffd5e5, 0xfff9f3],
-                  [0xa62e69, 0xef568b, 0xff9abb, 0xffd7ec],
-                ]
+    const bark = [
+      [0x59342b, 0x3b2023, 0x7d4c38], // 0: Quarry dark cedar-terracotta
+      [0x3c2e38, 0x221a28, 0x5c4756], // 1: Citadel slate-ebony
+      [0x47286b, 0x271342, 0x7344a6], // 2: Astral violet-obsidian
+      [0xe6dac5, 0xbdab94, 0xfff5e4], // 3: Porcelain pale birch-ivory
+    ][season]
+    const palettes = [
+      // 0: 緋雲の採石郷 — Luminous teal-emerald pines + golden amber ginkgos
+      [
+        [0x134e54, 0x1d8a7e, 0x45dbb5, 0xa8ffe6],
+        [0x8f341b, 0xd46028, 0xffaa3b, 0xffe485],
+        [0x1b5963, 0x2b9e8f, 0x62e8c0, 0xc7fff0],
+      ],
+      // 1: 翠玉の空中城郭 — Vivid blazing crimson, magenta & coral-gold maples
+      [
+        [0x6e0d2e, 0xb81a42, 0xf24455, 0xffa65c],
+        [0x871535, 0xd62448, 0xff6259, 0xffc766],
+        [0x540e2d, 0x991b4c, 0xe33d6f, 0xff9ec2],
+      ],
+      // 2: 紫晶の星環遺跡 — Surreal electric cyan, lavender & neon magenta crystal trees
+      [
+        [0x3f1b73, 0x7e3bc7, 0xe86bf5, 0xffc4ff],
+        [0x13426e, 0x2278b8, 0x4ef0ff, 0xd6ffff],
+        [0x4e2178, 0x9645d4, 0xc299ff, 0xf2e3ff],
+      ],
+      // 3: 白磁の群青宮 — Sculptural cobalt, turquoise & coral-saffron oasis trees
+      [
+        [0x143880, 0x2165c9, 0x35c9c4, 0xbafff7],
+        [0x9e303a, 0xe05553, 0xffa53b, 0xffe38f],
+        [0x164a78, 0x1b8f9c, 0x4de0c5, 0xd4fff5],
+      ],
+    ][season]
     const side = variant === 1 ? -1 : 1
     const bend = (pine ? 0.89 : 0.51) * side
     const tall = variant === 2 ? 1.068 : variant === 1 ? 0.936 : 1
@@ -294,9 +284,12 @@ function build(kind, season, variant) {
     }
   }
   function lantern() {
-    const stone = 0x828d8c,
-      slate = 0x505e68,
-      moss = 0xa4b486
+    const [stone, slate, moss, flame] = [
+      [0xc97343, 0x315263, 0x45c9a3, 0xffc64f],
+      [0x3e7d75, 0x1a383d, 0xd42f54, 0xffdf75],
+      [0x65388f, 0x261342, 0x4ef0f5, 0x8efaff],
+      [0xf2e6d5, 0x1d4fb8, 0xffa638, 0xffe478],
+    ][season]
     let last
     function level(y, r, c) {
       const ring = []
@@ -326,7 +319,7 @@ function build(kind, season, variant) {
       [0.674, 0.254, slate],
       [0.762, 0.254, stone],
       [0.773, 0.168, moss],
-      [1.064, 0.168, 0xffca54],
+      [1.064, 0.168, flame],
     ]
     for (let i = 1; i < sections.length; i++)
       join(square(...sections[i - 1]), square(...sections[i]), sections[i][2])
@@ -357,9 +350,12 @@ function build(kind, season, variant) {
     cluster(0, 1.409, 0, 0.087, 0.109, 0.087, [slate, stone, moss, stone], 4)
   }
   function banner() {
-    const pole = 0x41273c,
-      gold = 0xf8ba49,
-      ivory = 0xffecb9
+    const [pole, clothA, clothB, gold, ivory] = [
+      [0x4f2c25, 0xd63e27, 0xf26735, 0xffc857, 0xfff0cc], // 0: Quarry vermilion-amber
+      [0x222933, 0xb81d43, 0x2c8a7d, 0xffe075, 0xf0f7ed], // 1: Citadel crimson-jade
+      [0x261242, 0x7232c9, 0x2ee0f5, 0xffd782, 0xf5e8ff], // 2: Astral violet-cyan
+      [0x132e6e, 0x1d52bd, 0xff9d2e, 0xffdf75, 0xfff8eb], // 3: Palace cobalt-saffron
+    ][season]
     limb(
       [
         [0, -0.17, 0, 0.061],
@@ -391,13 +387,13 @@ function build(kind, season, variant) {
     let prev
     for (const [y, u, z, c] of [
       [3.156, 0, 0],
-      [3.054, 0, 0.017, 0x9b1734],
+      [3.054, 0, 0.017, clothA],
       [2.996, 0, 0.027, gold],
-      [1.696, 0, 0.145, 0xd62b38],
-      [1.36, 0.072, 0.18, 0xf34439],
-      [0.948, 0.09, 0.015, 0xc3233e],
+      [1.696, 0, 0.145, clothB],
+      [1.36, 0.072, 0.18, clothA],
+      [0.948, 0.09, 0.015, clothB],
       [0.891, 0.108, -0.01, gold],
-      [0.813, 0.124, -0.057, 0xa41e34],
+      [0.813, 0.124, -0.057, clothA],
     ]) {
       const next = [
         [0.097 + u, y, z],
@@ -407,7 +403,7 @@ function build(kind, season, variant) {
       prev = next
     }
     for (const x of [0.437, 0.862]) {
-      facet(0xad1334, [x - 0.216, 0.813, -0.057], [x - 0.184, 0.57, -0.08], [x + 0.209, 0.813, -0.057])
+      facet(clothA, [x - 0.216, 0.813, -0.057], [x - 0.184, 0.57, -0.08], [x + 0.209, 0.813, -0.057])
     }
     for (const side of [-1, 1]) {
       const point = (x, y) => [x, y, 0.027 + ((2.996 - y) * 0.118) / 1.3 + side * 0.009]
@@ -424,10 +420,10 @@ function build(kind, season, variant) {
   }
   function meadow() {
     const colors = [
-      [0x237748, 0x77ce44, 0xbbef69, 0xfffcdd, 0xff92b9, 0xcc8cfe],
-      [0xa6343a, 0xe87320, 0xfad64a, 0xffdb81, 0xe43842, 0xfff1ae],
-      [0x413875, 0x9a4cc3, 0xe899fa, 0xfba8fd, 0xb3fdff, 0xffe280],
-      [0x317f9a, 0x91cfde, 0xe8fffe, 0xfff4ff, 0xadb5ff, 0x92ddff],
+      [0x156e61, 0x3ed6ae, 0xa8ffe6, 0xffe48f, 0xff8254, 0xfff5d4],
+      [0x8c193c, 0xe83b64, 0xffa65c, 0xffd780, 0xff596f, 0x73f5ce],
+      [0x3a1c75, 0x7f42db, 0x4bf0f5, 0xf599ff, 0xffe89c, 0x8efaff],
+      [0x14828f, 0x26d1bd, 0xffe89c, 0xff7069, 0xfff5e3, 0x2e6be6],
     ][season]
     const [dark, base, tip] = colors
     function blade(x, z, w, h, a) {
@@ -477,11 +473,16 @@ function build(kind, season, variant) {
     }
   }
   function rocks() {
-    const grey = [0x394056, 0x647589, 0x899ea5, 0xaab8a7]
-    cluster(-0.18, 0.11, -0.05, 0.448, 0.33, 0.329, grey)
-    cluster(0.211, 0.084, 0.18, 0.323, 0.201, 0.28, grey, 5)
-    cluster(0.394, 0.023, -0.216, 0.238, 0.122, 0.16, grey, 5)
-    cluster(-0.22, 0.313, -0.045, 0.263, 0.144, 0.19, [0x4a6c53, 0x638758, 0x8ba758, 0x94bc62], 5)
+    const [rockPal, mossPal] = [
+      [[0x733226, 0xc9623b, 0xe8945d, 0xffd08c], [0x1c7566, 0x36b59b, 0x52e0bf, 0xa8ffe6]],
+      [[0x1c3d42, 0x316e6b, 0x53a196, 0xb8dbd3], [0x8c193c, 0xc9264e, 0xf24e6b, 0xffa65c]],
+      [[0x251245, 0x4b287a, 0x7c4aa8, 0xc996f2], [0x1a788f, 0x2ec9e0, 0x5bf3ff, 0xd4ffff]],
+      [[0x173e94, 0x2762cf, 0xd9cbb8, 0xfff5e3], [0x138c99, 0x22c7b8, 0x62f2df, 0xd4fff7]],
+    ][season]
+    cluster(-0.18, 0.11, -0.05, 0.448, season === 2 ? 0.62 : 0.33, 0.329, rockPal)
+    cluster(0.211, 0.084, 0.18, 0.323, 0.201, 0.28, rockPal, 5)
+    cluster(0.394, 0.023, -0.216, 0.238, 0.122, 0.16, rockPal, 5)
+    cluster(-0.22, season === 2 ? 0.56 : 0.313, -0.045, 0.263, 0.144, 0.19, mossPal, 5)
   }
   if (kind === 'lantern') lantern()
   else if (kind === 'flag') banner()
@@ -499,13 +500,17 @@ function build(kind, season, variant) {
 
 export function garden(world) {
   const group = new T.Group()
+  const biome = world.land?.realm ?? (Math.max(1, world.d | 0) - 1) % 4
+  const getGeo = (kind, variant) => {
+    const key = kind + biome + '-' + variant
+    if (!shared.has(key)) shared.set(key, build(kind, biome, variant))
+    return shared.get(key)
+  }
+  // Fixed landmark props placed by world.js
   for (const { kind, x, y, z, scale = 1, turn = 0 } of world.decor) {
-    const biome = Math.floor(((world.d || 1) - 1) / 3) % 4
     const fixed = kind === 'lantern' || kind === 'flag' || kind === 'rocks'
     const variant = fixed ? 0 : Math.abs(Math.floor(x * 13 + z * 7)) % 3
-    const key = fixed ? kind : kind + biome + '-' + variant
-    if (!shared.has(key)) shared.set(key, build(kind, biome, variant))
-    const prop = new T.Mesh(shared.get(key), surface)
+    const prop = new T.Mesh(getGeo(kind, variant), surface)
     prop.name = kind
     prop.position.set(x, y, z)
     prop.rotation.y = turn
@@ -513,6 +518,61 @@ export function garden(world) {
     prop.castShadow = kind !== 'grass'
     prop.receiveShadow = true
     group.add(prop)
+  }
+  // Streaming procedural flora cells across the entire 4km×6km / 6km×4km landscape!
+  const streamGroup = new T.Group()
+  group.add(streamGroup)
+  const cells = new Map()
+  const CELL = 32
+  const treeKinds = [['pine'], ['maple'], ['sakura', 'pine'], ['pine']][biome]
+  let lastCx = NaN, lastCz = NaN
+  const land = world.land
+  const hash = (ix, iz, s) => {
+    let h = (Math.imul(ix, 374761393) + Math.imul(iz, 668265263) + Math.imul(s, 1442695041)) | 0
+    h = Math.imul(h ^ (h >>> 13), 1274126177)
+    return ((h ^ (h >>> 16)) >>> 0) / 4294967296
+  }
+  group.userData.updateStream = (px, pz) => {
+    if (!land?.macroInfo) return
+    const cx = Math.floor(px / CELL), cz = Math.floor(pz / CELL)
+    if (cx === lastCx && cz === lastCz) return
+    lastCx = cx; lastCz = cz
+    const rad = 5 // 352m × 352m active flora ring around the ninja!
+    const keep = new Set()
+    for (let kz = cz - rad; kz <= cz + rad; kz++)
+      for (let kx = cx - rad; kx <= cx + rad; kx++) {
+        const k = kx + ',' + kz
+        keep.add(k)
+        if (cells.has(k)) continue
+        const bucket = new T.Group()
+        for (let i = 0; i < 4; i++) {
+          const r1 = hash(kx, kz, i * 17 + 1)
+          const r2 = hash(kx, kz, i * 17 + 2)
+          const r3 = hash(kx, kz, i * 17 + 3)
+          const x = (kx + r1) * CELL, z = (kz + r2) * CELL
+          if (Math.abs(x) > (land.halfX || 3000) - 80 || Math.abs(z) > (land.halfZ || 2000) - 80) continue
+          const info = land.macroInfo(x, z)
+          if (info.mat !== 6 || info.h < (biome === 3 ? 2 : 12)) continue
+          const kind = r3 < 0.36 ? treeKinds[i % treeKinds.length] : r3 < 0.8 ? 'grass' : 'rocks'
+          const variant = kind === 'rocks' ? 0 : i % 3
+          const prop = new T.Mesh(getGeo(kind, variant), surface)
+          prop.name = kind
+          prop.position.set(x, info.h - 0.08, z)
+          prop.rotation.y = r1 * Math.PI * 2
+          prop.scale.setScalar(kind === 'grass' ? 1.0 + r2 * 0.9 : kind === 'rocks' ? 1.1 + r2 * 1.1 : 1.3 + r2 * 1.4)
+          prop.castShadow = kind !== 'grass'
+          prop.receiveShadow = true
+          bucket.add(prop)
+        }
+        streamGroup.add(bucket)
+        cells.set(k, bucket)
+      }
+    for (const [k, bucket] of cells) {
+      if (!keep.has(k)) {
+        streamGroup.remove(bucket)
+        cells.delete(k)
+      }
+    }
   }
   return group
 }

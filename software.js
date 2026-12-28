@@ -12,7 +12,7 @@ const rgba = (r, g, b) => 0xff000000 | r | (g << 8) | (b << 16)
 const unit = (x) => Math.min(1, Math.max(0, x))
 const black = new T.Color(0)
 const unpacked = new WeakMap()
-const unmoving = new Set(['Strata', 'maple', 'sakura', 'pine', 'grass', 'rocks', 'flag', 'lantern'])
+const unmoving = new Set(['Strata', 'Monument', 'Vista', 'Water', 'maple', 'sakura', 'pine', 'grass', 'rocks', 'flag', 'lantern'])
 
 function triples(attr) {
   if (!attr) return null

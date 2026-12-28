@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { moveBody, ray, clear, floorAt } from './motion.js'
-import { generate } from './world.js'
+import { generate, BOTTOM } from './world.js'
 
 const dt = 1 / 60
 const body = (x = 0, y = 0, z = 0) => ({ x, y, z })
@@ -18,9 +18,9 @@ test('floor queries find the requested layer or the void, even beside an overhan
   near(floorAt(t, 0, 0, 4.175), 4.175)
   near(floorAt(t, 0, 0, 3), -9.07)
   near(floorAt(t, 0, 0, 1), -9.07)
-  assert.equal(floorAt(t, 0, 0, -12), -33)
-  assert.equal(floorAt(t, -26, 0), -33)
-  assert.equal(floorAt({ sample: () => -4 }, 1, 2), -33)
+  assert.equal(floorAt(t, 0, 0, -12), BOTTOM - 1)
+  assert.equal(floorAt(t, -4000, 0), BOTTOM - 1)
+  assert.equal(floorAt({ sample: () => -4 }, 1, 2), BOTTOM - 1)
 })
 
 test('ray coordinates are continuous and distances ignore direction length', () => {
