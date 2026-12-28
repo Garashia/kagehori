@@ -14,7 +14,7 @@ const realmPalette = [
   [0xf2e6d5, 0x1d4fb8, 0xffab33, 0xf04f58, 0xffe27a, 0x132c6e, 0x16c7c9, 0xe8ffff],
 ]
 
-function makeBuilder() {
+export function makeBuilder() {
   const pos = [],
     col = [],
     c = new T.Color()

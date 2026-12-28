@@ -1,7 +1,7 @@
 // Positive density is rock, negative density is air. All coordinates are in metres.
 // Along a vertical line the trilinear field is piecewise linear. Visiting its knots
 // gives an exact surface even for a thin shelf, without a per-frame mesh raycast.
-import { STEP, HALF_X, HALF_Z, BOTTOM, TOP } from './world.js?v=6.1.0'
+import { STEP, HALF_X, HALF_Z, BOTTOM, TOP } from './world.js?v=7.0.0'
 const SPACING = STEP
 const WALKABLE = 0.56
 const height = (q) => (q.kind === 'boss' ? 2.24 : 1.52)

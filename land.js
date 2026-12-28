@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { CHUNK_SPAN, CHUNK_N, CHUNK_STEP } from './world.js?v=6.1.0'
+import { CHUNK_SPAN, CHUNK_N, CHUNK_STEP } from './world.js?v=7.0.0'
 
 // Distant clipmap rings and local density meshes share the same terrain material.
 const nearStep = 1.5
@@ -61,11 +61,16 @@ const biomes = [
     0x102863,
     0xffa638,
   ),
+  // 4-7: the four kinds of labyrinth (sandstone, flooded, amethyst, magma)
+  colors(0xc07a4c, 0x9a5138, 0x3ed6ae, 0x1c8f7e, 0xb26a48, 0x3a3350, 0xdcbf94, 0x93705c, 0x3a2836, 0xffd08c),
+  colors(0x3f8f92, 0x2a5f72, 0x3fe0c0, 0x1c8f8e, 0x37777f, 0x1c3350, 0xa4d2c8, 0x427f8f, 0x15304a, 0x9ff5e8),
+  colors(0x7f52ae, 0x4d2d78, 0x4bf0f5, 0x8952e8, 0x6a4398, 0x1d1440, 0xdcc3ea, 0x6b4a9e, 0x251545, 0xf092be),
+  colors(0xa8442f, 0x7a2a2a, 0xffb03c, 0xc7522a, 0x8f3a30, 0x2c1628, 0xe2a878, 0x7a4048, 0x2a1220, 0xffa638),
 ]
 const [slate, cut, clay, bedrockCol] = colors(0x48425e, 0xf28d49, 0xffc680, 0x1e2236)
 const gems = colors(0xffb80d, 0x00f5ff, 0xff3b24)
 
-function finish(clock, biomeIdx) {
+export function finish(clock, biomeIdx) {
   const mat = new T.MeshLambertMaterial({ vertexColors: true })
   const mortarHex = biomes[biomeIdx][8]
   mat.onBeforeCompile = (shader) => {
@@ -155,7 +160,7 @@ function finish(clock, biomeIdx) {
 }
 
 // Paint vertex colors & shader flags for any macro terrain vertex or carved vertex
-function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshState = 0) {
+export function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshState = 0) {
   const [earth, loam, grass, moss, stone, cave, flagstone, masonry, , trim] = biomes[biome]
   const wave = Math.sin(x * 0.025 + z * 0.019) + 0.55 * Math.cos(z * 0.038 - x * 0.016)
   const strata = y * 0.35 + 0.25 * wave
@@ -258,7 +263,7 @@ function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshStat
 // Split every density cell along the same body diagonal. Adjacent tiles
 // therefore use exactly the same edges, including at negative coordinates.
 // Precompute which edges to interpolate, and wind faces towards air.
-const corner = Array.from({ length: 8 }, (_, i) => new T.Vector3(i & 1, (i >> 1) & 1, i >> 2))
+export const corner = Array.from({ length: 8 }, (_, i) => new T.Vector3(i & 1, (i >> 1) & 1, i >> 2))
 const halves = [
   [0, 1, 3, 7],
   [0, 3, 2, 7],
@@ -267,7 +272,7 @@ const halves = [
   [0, 4, 5, 7],
   [0, 5, 1, 7],
 ]
-const faces = Array.from({ length: 256 }, (_, mask) => {
+export const faces = Array.from({ length: 256 }, (_, mask) => {
   const tris = []
   for (const tetra of halves) {
     const solid = tetra.filter((i) => mask & (1 << i))
@@ -334,7 +339,10 @@ function makeCarvedMesher(terrain, biome, mat) {
       if (borders & 8) interpolate(n * stride + i, 1, t)
     }
     const dy = CHUNK_STEP
-    const oy = Math.floor(Math.min(lowest, low) / dy) * dy - dy
+    // Above a labyrinth the tile ends at the roof plane, open towards the
+    // meshes of the halls, and overlaps them by one layer.
+    const vault = terrain.vaultAt?.(ox + CHUNK_SPAN / 2, oz + CHUNK_SPAN / 2)
+    const oy = vault ? vault.roof - dy : Math.floor(Math.min(lowest, low) / dy) * dy - dy
     const layers = Math.ceil((highest - oy) / dy) + 1
     const required = (layers + 1) * plane
     if (field.length < required) field = new Float32Array(required)
@@ -347,7 +355,7 @@ function makeCarvedMesher(terrain, biome, mat) {
         const sample = terrain.meshColumn(x, z, m)
         for (let l = 0; l <= layers; l++) {
           const y = oy + l * dy
-          field[l * plane + j] = y > m.h + dy || y < low - dy ? m.h - y : sample(y)
+          field[l * plane + j] = y > m.h + dy || (!vault && y < low - dy) ? m.h - y : sample(y)
         }
       }
     const pos = [],
@@ -403,7 +411,7 @@ function makeCarvedMesher(terrain, biome, mat) {
         y = oy + pos[j + 1],
         z = oz + pos[j + 2]
       const kind = terrain.materialAt(x, y, z)
-      paintSurface(colors, info, j / 3, x, y, z, normal[j + 1], kind, biome, terrain.freshAt(x, y, z, kind))
+      paintSurface(colors, info, j / 3, x, y, z, normal[j + 1], kind, vault?.skin(x, y, z) ? 4 + vault.theme : biome, terrain.freshAt(x, y, z, kind))
     }
     g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
     g.setAttribute('mineral', new T.Float32BufferAttribute(info, 3))

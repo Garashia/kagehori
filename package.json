@@ -1,7 +1,7 @@
 {
   "name": "kagehori",
-  "version": "6.1.0",
+  "version": "7.0.0",
   "type": "module",
   "private": true,
-  "scripts": {"test":"node --test tests.mjs motion.test.mjs world.test.mjs bomb.test.mjs land.test.mjs ascend.test.mjs"}
+  "scripts": {"test":"node --test tests.mjs motion.test.mjs world.test.mjs bomb.test.mjs land.test.mjs ascend.test.mjs delve.test.mjs"}
 }

@@ -1,35 +1,23 @@
-import { inFrame, guides } from './signals.js?v=6.1.0'
-import { direct } from './encounter.js?v=6.1.0'
-import { View } from './scene.js?v=6.1.0'
-import {
-  Run,
-  create,
-  floor,
-  stats,
-  nextXP,
-  zone,
-  zones,
-  arts,
-  traits,
-  grades,
-  hues,
-  attr,
-  slots,
-  value,
-  price,
-  sell,
-  clamp,
-  dist,
-  TAU,
-} from './core.js?v=6.1.0'
-import { icon } from './icons.js?v=6.1.0'
-import { audio } from './audio.js?v=6.1.0'
+import { inFrame, guides } from './signals.js?v=7.0.0'
+import { direct } from './encounter.js?v=7.0.0'
+import { View } from './scene.js?v=7.0.0'
+import { Run, create, floor, enrol, nextXP, zone, zones, arts, hues, title, pillCap, clamp, dist, TAU } from './core.js?v=7.0.0'
+import { roomNames } from './delve.js?v=7.0.0'
+import { Chart, radar, horizon, explored, plan, stamp, pin } from './chart.js?v=7.0.0'
+import { menus, itemIcon } from './menus.js?v=7.0.0'
+import { marks, done, mark } from './wilds.js?v=7.0.0'
+import { lords, kinds } from './bestiary.js?v=7.0.0'
+import { errands, relics, sets, boostText } from './relics.js?v=7.0.0'
+import { uniques, arms } from './arsenal.js?v=7.0.0'
+import { icon } from './icons.js?v=7.0.0'
+import { audio } from './audio.js?v=7.0.0'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
   }
 document.querySelectorAll('[data-icon]').forEach((e) => (e.innerHTML = icon(e.dataset.icon)))
-const key = 'kagehori.v6'
+const key = 'kagehori.v7',
+  former = 'kagehori.v6'
 let preview,
   previewTime = 0,
   state = 'title',
@@ -52,10 +40,19 @@ let input = { x: 0, z: 0 },
   bore = null,
   keyTilt = 0,
   aiming = null,
-  popups = []
+  popups = [],
+  pins = [],
+  galloping = false,
+  rested = 0,
+  chart = null
 try {
   const s = JSON.parse(localStorage.getItem(key))
-  if (s?.version === 6 && s.p && Array.isArray(s.strokes)) saved = s
+  if (s?.version === 7 && s.p && Array.isArray(s.strokes)) saved = s
+  else {
+    // The land was redrawn in this edition. The ninja and the realm remain.
+    const old = JSON.parse(localStorage.getItem(former))
+    if (old?.version === 6 && old.p) saved = JSON.parse(JSON.stringify(floor(enrol({ ...old.p, choices: old.p.choices || [] }), old.d || 1)))
+  }
   sound = localStorage.getItem(key + '.sound') !== 'off'
 } catch {
   storageOK = false
@@ -106,7 +103,7 @@ function titleInfo() {
   $('titleReset').hidden = !saved
   $('start').querySelector('span').textContent = saved ? '続きから' : 'いざ、出陣'
   $('record').textContent = saved
-    ? '第 ' + saved.d + ' 域　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
+    ? '第 ' + saved.d + ' 域　／　Lv. ' + saved.p.level + '　／　神器 ' + Object.keys(saved.p.uniques || {}).length + '　秘宝 ' + Object.keys(saved.p.relics || {}).length
     : storageOK
       ? ''
       : 'この環境では進行を保存できません'
@@ -131,8 +128,6 @@ for (let i = 0; i < 54; i++) {
   $('sparks').appendChild(a)
 }
 const tip = $('tips').getContext('2d')
-const actionIcons = ['slash', 'armor', 'charm']
-const safeText = (s) => String(s).replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
 const coarse = matchMedia('(pointer:coarse)')
 const actionKeys = {
   KeyJ: 'attack',
@@ -143,6 +138,10 @@ const actionKeys = {
   KeyQ: 'down',
   KeyX: 'up',
   KeyC: 'ascend',
+  KeyG: 'use',
+  KeyV: 'sense',
+  KeyZ: 'swap',
+  KeyH: 'pill',
 }
 let mapTimer = 0,
   delayedAttack = 0,
@@ -178,37 +177,137 @@ function hint(text, ms = 4600) {
   delete $('hint').dataset.ascent
   if (ms) hintID = setTimeout(() => ($('hint').textContent = ''), ms)
 }
-function event(type, q, v, i) {
-  view.effect(type, q, v, i)
-  audio(
-    type === 'dig'
-      ? ['dirt', 'dirt', 'gem', 'gem', 'burst', 'rock', 'dirt', 'dirt', 'rock', 'crack', 'rock', 'crack', 'rock'][v] || 'dig'
-      : { take: 'coin', blast: 'burst', smash: 'rock', jump: 'sail', land: 'dirt', return: 'gate', waystone: 'gate' }[type] ||
-          type,
-  )
+// Small finds scroll by at the side; big ones get a stamped banner.
+function feed(text, color = '#fff3d9') {
+  const li = document.createElement('li')
+  li.textContent = text
+  li.style.setProperty('--c', color)
+  $('feed').prepend(li)
+  while ($('feed').children.length > 5) $('feed').lastChild.remove()
+  setTimeout(() => li.classList.add('gone'), 3600)
+  setTimeout(() => li.remove(), 4200)
+}
+const banners = []
+let bannerID
+function banner(mark, head, sub = '', color = '#ffc965', time = 2600) {
+  if (banners.length > 5) banners.splice(1, 1)
+  banners.push([mark, head, sub, color, time])
+  if (!bannerID) nextBanner()
+}
+function nextBanner() {
+  const b = banners.shift(), el = $('banner')
+  bannerID = null
+  el.hidden = !b
+  if (!b) return
+  el.firstElementChild.textContent = b[0]
+  el.querySelector('strong').textContent = b[1]
+  el.querySelector('span').textContent = b[2]
+  el.style.setProperty('--c', b[3])
+  el.style.animation = 'none'
+  void el.offsetWidth
+  el.style.animation = ''
+  bannerID = setTimeout(nextBanner, banners.length ? Math.min(1900, b[4]) : b[4])
+}
+const sounds = {
+  take: 'coin', blast: 'burst', smash: 'rock', jump: 'sail', land: 'dirt', return: 'gate', waystone: 'gate', discover: 'find', clear: 'win', cleared: 'win',
+  errand: 'win', prayer: 'gate', kodama: 'kodama', relic: 'level', relicarm: 'level', secret: 'win', trial: 'gate', ring: 'gem', general: 'boss', lord: 'boss',
+  roar: 'roar', triumph: 'level', shatter: 'burst', armor: 'rock', break: 'crack', collapse: 'crack', slam: 'boom', impact: 'crack', dive: 'dirt', rise: 'dirt',
+  unlock: 'unlock', shutter: 'gate2', lantern: 'gem', hook: 'shard', bolt: 'crack', gather: 'spell', sense: 'sense', pill: 'pill', swap: 'equip', plunge: 'hurt',
+  spring: 'gate', rank: 'win', curse: 'boss', map: 'paper', enter: 'gate2', lid: 'burst', draught: 'sail', renew: 'boss',
+}
+const silent = new Set(['text', 'room', 'ward', 'link', 'outside'])
+const numerals = '〇一二三四五'
+let found = []
+function event(type, q, v, i, a) {
+  view.effect(type, q, v, i, a)
+  if (!silent.has(type))
+    audio(
+      type === 'dig'
+        ? ['dirt', 'dirt', 'gem', 'gem', 'burst', 'rock', 'dirt', 'dirt', 'rock', 'crack', 'rock', 'crack', 'rock'][v] || 'dig'
+        : type === 'slash' && a === 'bow' ? 'shard' : type === 'slash' && a === 'cannon' ? 'boom' : sounds[type] || type,
+    )
   const pop = (txt, color, scale = 1) =>
-    popups.push({ x: q.x, y: q.y, z: q.z, h: q.kind === 'boss' ? 2.55 : 1.62, txt, color, scale, t: 0 })
-  if (type === 'text') pop(v, i)
-  if (type === 'hit') pop(v + (i ? '!' : ''), i ? '#ffd14d' : '#fff9da', i ? 1.45 : 1)
-  if (type === 'coin') pop('+' + v + ' 両', '#ffdb62')
-  if (type === 'hurt') pop('−' + v, '#ff6359', 1.2)
-  if (type === 'loot') {
-    $('bag').classList.add('new')
-    toast(v, i)
+    popups.push({ x: q.x, y: q.y, z: q.z, h: q.kind === 'boss' ? 2.55 : q.girth ? 3 : 1.62, txt, color, scale, t: 0 })
+  switch (type) {
+    case 'text': return pop(v, i)
+    case 'hit': return pop(v + (i ? '!' : ''), i ? '#ffd14d' : '#fff9da', i ? 1.45 : 1)
+    case 'coin': return pop('+' + v + ' 両', '#ffdb62')
+    case 'hurt': return pop('−' + v, '#ff6359', 1.2)
+    case 'loot':
+      $('bag').classList.add('new')
+      return feed(v, i)
+    case 'take':
+      if (q.kind === 'jade') banner('玉', '勾玉を得た', `封印 ${Math.min(3, run.w.jade + 1)} / 3`, '#ffdc61')
+      return
+    case 'ascend':
+      clearInput()
+      hint('')
+      $('toast').textContent = ''
+      return
+    case 'emerge':
+      clearInput()
+      return save()
+    case 'waystone': return banner('火', q.name || '篝火', '篝火を解放した。地図からいつでも転移できる', '#7dffe4')
+    case 'gate': return banner('門', '封印は解けた', '地図から神域へ転移し、光る鳥居をくぐれ', '#6ffff0', 4200)
+    case 'discover':
+      found.push(q)
+      return
+    case 'clear':
+      if (q.kind === 'guard') banner('城', q.name + ' を鎮めた', '守り手が抱えていた勾玉の封が解けた')
+      else if (q.kind === 'camp') banner('営', '野営を鎮めた', '葛籠の封が解けた', '#ff8a66')
+      else if (q.kind === 'bounty') banner('首', '賞金首 討伐', q.name, '#ff5f6d')
+      else if (q.kind === 'cursed') banner('呪', '呪いを祓った', '', '#e07bff')
+      return
+    case 'errand': return banner('任', v, i, '#ffe27a', 2300)
+    case 'map':
+      pins.push(v.id)
+      if (state === 'shop') showPin()
+      return
+    case 'relic': return banner('宝', v.name, i ? `揃い効果　${i}` : boostText(v), '#ffd64f', i ? 4200 : 3200)
+    case 'relicarm':
+      reveals.push([v, i])
+      return
+    case 'kodama': return banner('木', '木霊を見つけた', v ? `贈り物　${v}` : `通算 ${run.w.p.kodama} 体`, '#b8ffc4', 2100)
+    case 'prayer': return banner('祠', '祠に祈りを捧げた', '最大体力 +6　攻撃 +1%', '#8fffd2')
+    case 'trial':
+      if (v === 'start') banner('風', '風渡りの試練', '光の輪を順にくぐれ。疾走は有効だ', '#8fdcff', 1800)
+      else banner('風', v === 'win' ? '試練を越えた' : '時間切れ', v === 'win' ? '最後の輪に褒美が現れた' : '石柱に触れれば何度でも挑める', '#8fdcff')
+      return
+    case 'curse': return banner('呪', '罠だ！', '現れた妖をすべて討て', '#e07bff', 1700)
+    case 'general': return banner('将', '獄門将軍', '結界の中で決着をつけよ', '#ff5a5f', 2600)
+    case 'ward': return toast('結界からは出られない', '#ff9aa8', 1200)
+    case 'rank': return banner('一二三'[v - 1], `${kinds[q.kind].name}の弱点を見抜いた`, `与えるダメージ +${v * 8}%`, '#ff8a66', 2200)
+    case 'lord': return banner('主', q.title, lords[q.form].lore, '#ff5a5f', 3200)
+    case 'triumph': return banner('主', '迷宮を制した', q.title, '#ffd45e', 3200)
+    case 'cleared': return q.kind === 'goal' ? toast('床の封印が崩れていく…', '#ffb7a0', 1700) : feed('仕掛けが解けた', '#ffe27a')
+    case 'lid': return feed('縦穴の底に、次の階がある', '#ffe27a')
+    case 'enter':
+      whereabouts()
+      if (v.floor === 1) banner('迷', v.name, `全${numerals[v.floors]}階　最奥に主が眠る`, '#c79bff', 2400)
+      else banner('迷', `${numerals[v.floor]}ノ階`, v.last ? 'この階の奥に、迷宮の主がいる' : v.name, '#c79bff', 2200)
+      if (v.floor === 1 && !i && !run.w.p.tally.crypts) hint((coarse.matches ? '「眼」の印' : '<kbd>V</kbd>') + ' 千里眼で、宝と隠し部屋の気配を探れる。岩は掘り抜ける', 6500)
+      return
+    case 'outside': return whereabouts()
+    case 'renew': return banner('迷', q.name, '間取りが変わり、妖が再び巣食った', '#c79bff')
+    case 'secret': return banner('隠', '隠し部屋を見つけた', '', '#d9b0ff')
+    case 'unlock': return banner('鍵', '封じの扉が開いた', '', '#ffc531', 1700)
+    case 'spring': return feed('湧き水で傷が癒えた', '#8fffd2')
+    case 'room':
+      if (['arena', 'key', 'treasure', 'lantern', 'goal', 'spikes', 'abyss'].includes(q.kind)) toast((q.kind === 'goal' && run.w.crypt.last ? '主の間' : roomNames[q.kind]) + (q.kind === 'lantern' ? '　四つの灯を同時に灯せ' : ''), '#e6d6ff', 1900)
+      return
+    case 'plunge': return toast('奈落から引き上げられた', '#ffb7a0', 1300)
+    case 'sense':
+      if (!v) toast('この近くには何もない', '#b6e9dd', 1200)
   }
-  if (type === 'take' && q.kind === 'jade') pop('勾玉 +1', '#ffdc61')
-  if (type === 'ascend') {
-    clearInput()
-    hint('')
-    $('toast').textContent = ''
-  }
-  if (type === 'emerge') {
-    clearInput()
-    save()
-  }
-  if (type === 'return') toast('地表に帰還', '#9bffdc', 1300)
-  if (type === 'waystone') toast('篝火を解放　' + (q.name || ''), '#ffe58f', 2500)
-  if (type === 'gate') toast('封印解除　光る鳥居を目指せ', '#6ffff0', 3400)
+}
+const reveals = []
+// Several finds in one breath share a single line.
+function report() {
+  if (!found.length) return
+  const [s] = found, m = marks[s.kind]
+  if (found.length > 1) banner('見', `${found.length} か所を見つけた`, found.map((q) => marks[q.kind][1]).filter((t, i, a) => a.indexOf(t) === i).join('・'), '#8dffe6', 2200)
+  else banner(m[0], s.name || m[1], m[1] === s.name ? '地図に記した' : m[1] + 'を見つけた', m[2], 2000)
+  found = []
 }
 function clearInput() {
   input = { x: 0, z: 0 }
@@ -218,52 +317,88 @@ function clearInput() {
   delayedAttack = 0
   keyTilt = 0
   stickID = cameraDrag = bore = aiming = null
+  galloping = false
   if (view) view.aimBomb = false
   if (run) run.w.looking = run.w.diving = false
   $('stick').removeAttribute('style')
   $('stick').firstChild.removeAttribute('style')
   document.querySelectorAll('.pressed').forEach((n) => n.classList.remove('pressed'))
 }
+// The nameplate at the top follows the ninja in and out of the ground.
+function whereabouts() {
+  const { w } = run, { crypt } = w
+  $('hud').classList.toggle('inside', !!crypt)
+  $('floor').innerHTML = crypt
+    ? `<strong>${numerals[crypt.floor]}ノ階</strong>${crypt.name}`
+    : `<strong>第 ${w.d} 域</strong>${zones[zone(w.d)]}`
+  $('goal').dataset.key = $('tasks').dataset.key = ''
+}
 function setWorld(w) {
   run = new Run(w, event)
-  w.diving = false
   view.title = false
   if (view.w !== w) view.setup(w)
+  w.diving = false
   run.inFrame = (e, h) => inFrame(view, e, h)
   preview = null
   $('toast').textContent = ''
+  $('use').hidden = true
   popups = []
+  found = []
   clock = 0
   mapTimer = 0
-  ready = false
+  // The first step starts the clock; later worlds are already in motion.
+  ready = state === 'travel'
   shownAscentHint = false
   $('title').hidden = true
   $('hud').hidden = false
-  $('floor').innerHTML =
-    '<strong>第 ' + w.d + ' 域</strong>' + zones[zone(w.d)] +
-    (w.land?.widthKm ? ' <small>(' + w.land.widthKm + '×' + w.land.depthKm + 'km)</small>' : '')
-  $('quest').dataset.key = ''
+  whereabouts()
   resize()
   direct(run, 0)
   hint(
     w.open
-      ? '光る鳥居を目指せ（地図から解放済みの篝火へ転移可）'
-      : w.boss
-        ? '最奥の神域で待つ獄門将軍を倒せ'
-        : w.d === 1
-          ? coarse.matches
-            ? '疾走で遠方へ・風柱で上昇　勾玉3つを集めて鳥居へ'
-            : '<kbd>WASD</kbd> 移動　<kbd>Shift</kbd> 疾走（街道加速）　<kbd>M</kbd> 広域地図・転移　<kbd>B</kbd> 爆弾'
-          : '勾玉を3つ集め、遠方の鳥居を目指せ（地図から篝火へ転移可）',
-    0,
+      ? '地図から神域へ転移し、光る鳥居をくぐれ'
+      : coarse.matches
+        ? '左で移動　右で視点　「疾走」はタップで入切'
+        : '<kbd>WASD</kbd> 移動　<kbd>Shift</kbd> 疾走　<kbd>M</kbd> 地図　<kbd>V</kbd> 千里眼　<kbd>G</kbd> 調べる',
+    ready ? 6000 : 0,
   )
-  if (w.boss && !w.open) audio('boss')
+  audio(w.crypt ? 'mood:crypt' : 'mood:field')
+  if (w.p.hp <= 0) run.revive()
   save()
-  if (w.p.hp <= 0) dead()
-  else if (w.through) descend()
+  if (w.through) descend()
   else if (w.p.choices.length) choice()
   else play()
 }
+// A curtain falls only between two realms. Everything inside one is seamless.
+function travel(head, sub, make) {
+  if (state === 'travel') return
+  clearInput()
+  state = 'travel'
+  const v = $('veil')
+  v.querySelector('strong').textContent = head
+  v.querySelector('span').textContent = sub
+  v.className = 'shut'
+  setTimeout(() => {
+    try {
+      make()
+    } finally {
+      setTimeout(() => (v.className = ''), 420)
+    }
+  }, 360)
+}
+// Give up on a labyrinth: back to the grass in front of its stairs.
+function flee() {
+  const { mouth, f } = run.land.vaults[run.w.crypt.site]
+  run.surface({ x: mouth.x - f.x * 7, z: mouth.z - f.z * 7 })
+  view.settle?.()
+}
+function interact() {
+  const act = run.use()
+  if (!act) return
+  audio('ui')
+  if (act.kind === 'merchant') open('shop', () => ui$.shop(act.site))
+}
+const threat = (r = 15) => run.w.enemies.some((e) => e.hp > 0 && !e.hide && (e.front || e.girth || e.kind === 'boss') && dist(e, run.w.p) < r)
 function play() {
   $('dialog').hidden = true
   state = 'play'
@@ -294,7 +429,7 @@ $('start').onclick = () => {
     )
     return
   }
-  setWorld(saved || preview || create())
+  setWorld(saved ? JSON.parse(JSON.stringify(saved)) : preview || create())
 }
 function showIsland() {
   if (state !== 'title' || document.hidden) return
@@ -330,7 +465,8 @@ function modal(id, title, body, canClose = true) {
   audio('pause')
   save()
   const panel = $('panel')
-  panel.className = id === 'bag' ? 'bagView' : ''
+  panel.className = id + 'View'
+  if (id !== 'map') chart = null
   panel.innerHTML =
     (canClose ? '<button class="x" id="close" aria-label="閉じる">' + icon('close') + '</button>' : '') +
     '<h2 id="heading">' +
@@ -353,61 +489,47 @@ function back() {
   if (
     state === 'help' ||
     state === 'reset' ||
-    ((state === 'bag' || state === 'map') && modalParent === 'pause')
+    (['bag', 'map', 'book'].includes(state) && modalParent === 'pause')
   ) {
     pause()
     return
   }
-  if (['pause', 'bag', 'map'].includes(state)) play()
+  if (['pause', 'bag', 'map', 'book', 'shop'].includes(state)) play()
+}
+// Remember where a panel was opened from, once per visit.
+function open(id, show) {
+  if (state !== id) modalParent = state
+  audio('ui')
+  show()
+}
+const ui$ = menus({ get: () => ({ run }), modal, button, back, audio, toast: (t, c) => feed(t, c) })
+const inventory = () => {
+  $('bag').classList.remove('new')
+  open('bag', () => ui$.inventory())
 }
 function help() {
   modalParent = state
   resumeAudio()
   audio('ui')
   const lines = [
-    [
-      'dash',
-      '<strong>「疾走」（Shift）</strong>を長押しで高速移動。舗装された街道の上ではさらに加速する。<strong>風柱</strong>に飛び込むと高く吹き上がる。',
-    ],
-    [
-      'jade',
-      '<strong>4km×6km（または6km×4km）の広大な世界</strong>に散らばる勾玉を3つ集め、遠方（約4.5〜5.1km先）の光る鳥居を目指そう。3域ごとに将軍が出現する。',
-    ],
-    [
-      'book',
-      '<strong>地図（M）</strong>で各地の篝火（転移拠点）と街道を確認できる。一度近づいて解放した篝火には、地図からいつでも転移できる。',
-    ],
-    [
-      'bomb',
-      '<strong>「爆弾」（B）をタップ</strong>で正面に投げる。押したまま狙って離すと着弾点を半径3.25m削り、敵も吹き飛ばす。最深部の盤石は掘れない。',
-    ],
-    [
-      'pick',
-      '<strong>地形をタップ</strong>して穴を開ける。<strong>「土遁」（F）</strong>は左スティックの方向へ水平掘り。縦穴は「真下」（Q）。地下の深さはその場所の地表から測る。硬岩は同じ所を3回掘るか、爆弾で崩そう。',
-    ],
-    [
-      'ascend',
-      '<strong>地下で「浮上」（C）を1回</strong>。天井をすり抜けて真上の地表へ。真上が穴なら近くの足場へ出る。忍気は不要で、掘った穴も残る。',
-    ],
-    [
-      'jump',
-      '<strong>二段跳び・壁登り・壁蹴り</strong>で断崖を越えられる。篝火の近くに戻るには、一時停止から「帰還地点へ戻る」を選ぼう。',
-    ],
-    [
-      'slash',
-      '<strong>斬撃（J）を長押し</strong>で三段斬り。正面にいる妖だけが近づき、警告の輪が一周する前に影走り（K）で避けられる。',
-    ],
-    [
-      'spell',
-      '掘削と斬撃で忍気をためて<strong>忍術（L）</strong>を発動。宝箱や敵から装備を集めて強化しよう。',
-    ],
+    ['jade', '<strong>勾玉を3つ</strong>集めると鳥居の封印が解け、次の域へ進める。勾玉は<strong>名のある城郭の守り手</strong>か、<strong>迷宮の主</strong>が持つ。3域ごとに、封印を解いたその場へ将軍が降りてくる。'],
+    ['book', '<strong>地図（M）</strong>は歩いた所から開けていく。アイコンを選ぶと詳細、何もない所を選ぶと目的地になる。灯した篝火へは転移できる。'],
+    ['jade', '<strong>宝の地図</strong>を手に入れると、地図に<strong>赤いピン</strong>が刺さる。その場所を「真下」で深く掘れば秘宝が眠っている。秘宝は3つ・6つで揃い効果が出る。'],
+    ['gate', '<strong>紫の光柱は迷宮の入口</strong>。石段は地下まで一続きで、地表から掘り抜いても入れる。最奥では主がひとつきりの<strong>神器</strong>を守る。'],
+    ['eye', '<strong>千里眼（V）</strong>で周囲の拠点・埋まった宝・迷宮の隠し部屋が透けて見える。ひび割れた壁は爆弾で崩そう。'],
+    ['slash', '<strong>斬撃（J）</strong>の長押しで連撃。得物は8種類あり、間合いも技も別物。<strong>控えの得物（Z）</strong>と瞬時に持ち替えられる。警告の輪が一周する前に<strong>影走り（K）</strong>で避けよう。'],
+    ['hammer', '<strong>装備と鍛冶（E）</strong>で鋼と小判を使って鍛える。+5と+10で新しい特性が目覚める。行商の鍛冶場では特性を打ち直せる。'],
+    ['pick', '<strong>地形をタップ</strong>して掘る。<strong>「土遁」（F）</strong>は水平、<strong>「真下」（Q）</strong>は縦穴、<strong>「浮上」（C）</strong>は地下から一気に地表へ。硬い岩は爆弾で。'],
+    ['bomb', '<strong>爆弾（B）</strong>はタップで正面、長押しで狙って投げる。岩の鎧も骸骨も、吹き飛ばしてしまえば早い。'],
+    ['dash', '<strong>疾走（Shift／タップで入切）</strong>で野を駆ける。街道ではさらに速い。風柱に飛び込めば高く舞い上がる。'],
+    ['pill', '<strong>丸薬（H）</strong>で体力を45%回復。力尽きても失うのは小判の一割だけ。掘った穴も地図も残る。'],
   ]
   modal(
     'help',
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD で移動、Shift で疾走、ドラッグか矢印で視点変更。B で爆弾（長押し照準）、クリックまたは F で掘削、Q で真下、X で真上を掘る。C で浮上、Space で跳ぶ、J で斬撃、K で影走り、L で忍術。R で篝火へ帰還、E で装備、M で広域地図・転移、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD 移動／Shift 疾走／ドラッグか矢印 視点／J 斬撃／K 影走り／L 忍術／Space 跳ぶ／B 爆弾／F 土遁／Q 真下／X 真上／C 浮上／Z 持ち替え／H 丸薬／G 調べる／V 千里眼／M 地図／N 手帖／E 装備／R 篝火へ帰還／Esc 一時停止</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -430,8 +552,9 @@ function pause() {
       ' m³</p><div class="stack">' +
       button('go', '探索を再開', true) +
       (run.canAscend() ? button('riseHere', '浮上して真上の地表へ') : '') +
-      button('recall', '帰還地点へ戻る') +
-      button('gear', '装備・強化') +
+      button('recall', w.crypt ? '迷宮を出る' : '帰還地点へ戻る') +
+      button('gear', '装備と鍛冶') +
+      button('notes', '忍びの手帖') +
       button('manual', '遊び方') +
       button('home', 'タイトルへ') +
       '</div>' +
@@ -450,10 +573,13 @@ function pause() {
     play()
     activate('ascend')
   }
+  $('recall').disabled = !!w.duel?.on
   $('recall').onclick = () => {
-    run.surface()
+    if (w.crypt) flee()
+    else run.surface()
     play()
   }
+  $('notes').onclick = () => open('book', () => ui$.book())
   $('gear').onclick = () => inventory()
   $('home').onclick = home
   $('manual').onclick = help
@@ -475,7 +601,7 @@ function resetPrompt() {
       '　／　' +
       saveData.p.gold +
       ' 両</p>' +
-      '<p>このブラウザの装備・成長・小判・掘った地形を含む、現在の冒険の記録を消します。元には戻せません。音の設定は残ります。</p>' +
+      '<p>このブラウザの装備・成長・小判・掘った地形と、集めた神器・秘宝・図鑑をふくむ、現在の冒険の記録を消します。元には戻せません。音の設定は残ります。</p>' +
       '<div class="row">' +
       button('no', 'やめる', true) +
       button('yes', fromTitle ? '初期化する' : '初期化して出陣') +
@@ -485,6 +611,7 @@ function resetPrompt() {
   $('yes').onclick = () => {
     try {
       localStorage.removeItem(key)
+      localStorage.removeItem(former)
     } catch {
       $('yes').disabled = true
       $('yes').textContent = '保存先にアクセスできません'
@@ -510,49 +637,55 @@ function resetPrompt() {
 $('titleReset').onclick = resetPrompt
 $('pause').onclick = pause
 function dead() {
-  const { p, d } = run.w
+  const { w } = run, { p, crypt } = w
   audio('dead')
+  const boss = w.enemies.find((e) => (e.girth || e.kind === 'boss') && e.hp > 0)
   modal(
     'dead',
     '力尽きた',
-    '<p>第 ' +
-      d +
-      ' 域　／　討伐 ' +
-      p.kills +
-      ' 体</p><p>装備、レベル、小判を持ったまま、新しい地形の同じ領域に挑めます。</p><div class="stack">' +
-      button('again', 'もう一度挑む', true) +
+    `<p>${boss ? `${title(boss)}　残り体力 ${Math.ceil((100 * boss.hp) / boss.max)}%` : '闇が足元から這い上がる。'}</p>` +
+      `<p>小判を ${Math.floor(p.gold * 0.1)} 両落とすが、装備・地図・掘った穴はそのまま残る。</p><div class="stack">` +
+      button('again', crypt ? 'この階の入口で目を覚ます' : '篝火で目を覚ます', true) +
+      (crypt ? button('flee', '地上へ逃れる') : '') +
       button('home', 'タイトルへ') +
       '</div>',
     false,
   )
   $('again').onclick = () => {
-    p.hp = run.s.hp
-    p.ki = 100
-    setWorld(floor(p, d))
+    run.revive()
+    view.settle?.()
+    play()
   }
-  $('home').onclick = home
+  if ($('flee')) $('flee').onclick = () => {
+    run.revive()
+    flee()
+    play()
+  }
+  $('home').onclick = () => {
+    run.revive()
+    home()
+  }
 }
 function descend() {
-  const { p, d } = run.w
+  const { w } = run, { p, d, land } = w
   audio('gate')
+  const rest = (kind) => land.sites.filter((s) => s.kind === kind && !done(w, s.id)).length
+  const left = [['crypt', '迷宮'], ['treasure', '秘宝'], ['kodama', '木霊']].map(([k, t]) => [t, rest(k)]).filter(([, n]) => n)
   modal(
     'descend',
     '第 ' + d + ' 域 突破',
-    '<p>次は <strong>' +
-      zones[zone(d + 1)] +
-      '</strong>　第 ' +
-      (d + 1) +
-      ' 域</p><p>体力を28%回復して' +
-      ((d + 1) % 3 === 0 ? '将軍との決戦へ。' : '次の領域へ。') +
-      '</p><div class="stack">' +
+    `<p>次は <strong>${zones[zone(d + 1)]}</strong>　第 ${d + 1} 域</p>` +
+      `<p>踏破 ${Math.round(explored(w) * 100)}%${left.length ? '　残る ' + left.map(([t, n]) => t + n).join('・') : '　すべてを見つけた'}</p>` +
+      `<p>${(d + 1) % 3 === 0 ? '次の域では、封印を解いた瞬間に将軍が降りてくる。' : '新しい土地、新しい迷宮、新しい神器が待つ。'}<br>この域へは戻れない。</p><div class="stack">` +
       button('nextIsland', '次の領域へ', true) +
-      button('stay', '地表に戻って探索') +
+      button('stay', '残って探索を続ける') +
       '</div>',
     false,
   )
   $('nextIsland').onclick = () => {
     p.hp = Math.min(run.s.hp, p.hp + Math.ceil(run.s.hp * 0.28))
-    setWorld(floor(p, d + 1))
+    $('dialog').hidden = true
+    travel(zones[zone(d + 1)], '第 ' + (d + 1) + ' 域', () => setWorld(floor(p, d + 1)))
   }
   $('stay').onclick = () => {
     run.surface()
@@ -600,346 +733,131 @@ function choice() {
       }),
   )
 }
-const itemName = (it) => safeText(it.name) + (it.plus ? ' +' + it.plus : '')
-function inventory(selected) {
-  if (state !== 'bag') modalParent = state
-  $('bag').classList.remove('new')
-  audio('ui')
-  const { p } = run.w,
-    s = run.s
-  selected ??= p.bag[0] || p.equip[0]
-  const equipped = p.equip[selected.slot] === selected,
-    current = p.equip[selected.slot]
-  const scroll = $('pile')?.scrollTop || 0
-  function tile(it, k) {
-    if (!it)
-      return (
-        '<button style="--rarity:#8797a5" disabled>' + icon(actionIcons[k]) + slots[k] + 'なし</button>'
-      )
-    return (
-      '<button class="' +
-      (it === selected ? 'on' : '') +
-      '" style="--rarity:' +
-      hues[it.grade] +
-      '" data-item="' +
-      k +
-      '">' +
-      icon(actionIcons[it.slot]) +
-      itemName(it) +
-      '<small>' +
-      attr[it.slot] +
-      ' +' +
-      value(it) +
-      '</small></button>'
-    )
-  }
-  const diff = value(selected) - (current ? value(current) : 0),
-    cost = price(selected)
-  const strong =
-    '<strong style="color:' +
-    hues[selected.grade] +
-    '">' +
-    grades[selected.grade] +
-    '　' +
-    itemName(selected) +
-    '</strong>'
-  const boosts = selected.mods.map((n) => traits[n][1]).join(' ／ ')
-  const status =
-    '<div class="heroStat"><strong>Lv.' +
-    p.level +
-    '</strong> 攻撃 ' +
-    s.atk +
-    '　体力 ' +
-    s.hp +
-    '　忍術 ' +
-    s.spell +
-    icon('coin') +
-    ' ' +
-    p.gold +
-    '</div>'
-  const rankList = p.arts
-    .map((a, j) => (a ? arts[j][0] + ' ' + a + '段' : ''))
-    .filter(Boolean)
-    .join(' ／ ')
-  const outside = '<div class="gear">' + p.equip.map(tile).join('') + '</div>'
-  const compare =
-    !equipped && current?.mods.length
-      ? '<p>外れる効果　' + current.mods.map((n) => traits[n][1]).join(' ／ ') + '</p>'
-      : ''
-  const info =
-    '<div class="item" style="--rarity:' +
-    hues[selected.grade] +
-    '">' +
-    strong +
-    '<small>' +
-    slots[selected.slot] +
-    ' / 第' +
-    selected.depth +
-    '域</small><p>' +
-    attr[selected.slot] +
-    ' +' +
-    value(selected) +
-    (equipped ? '　装備中' : '　装備時 ' + (diff > 0 ? '+' : '') + diff) +
-    '</p>' +
-    (boosts ? '<p style="color:' + hues[selected.grade] + '">' + boosts + '</p>' : '') +
-    compare +
-    '<div class="row">' +
-    (!equipped ? button('equip', '装備', true) : '') +
-    button('forge', selected.plus < 5 ? '強化 ' + cost + ' 両' : '強化済み', equipped) +
-    (!equipped ? button('sell', '換金 +' + sell(selected)) : '') +
-    '</div></div>'
-  modal(
-    'bag',
-    '装備・強化',
-    status +
-      outside +
-      info +
-      '<h3>道具袋　' +
-      p.bag.length +
-      ' / 24</h3>' +
-      (p.bag.length
-        ? '<div class="gear pile" id="pile">' + p.bag.map((it, i) => tile(it, 3 + i)).join('') + '</div>'
-        : '<p>妖や宝箱から装備を手に入れよう。</p>') +
-      '<p style="font-size:12px">満杯時に拾った装備は自動換金。伝説は枠を超えて保管。</p>' +
-      (rankList ? '<p>' + rankList + '</p>' : '') +
-      '<div class="row">' +
-      button('bagBack', '閉じる') +
-      '</div>',
-  )
-  if ($('pile')) $('pile').scrollTop = scroll
-  document
-    .querySelectorAll('[data-item]')
-    .forEach((b) => (b.onclick = () => inventory([...p.equip, ...p.bag][+b.dataset.item])))
-  $('forge').disabled = selected.plus >= 5 || p.gold < cost
-  $('forge').onclick = () => {
-    p.gold -= cost
-    selected.plus++
-    audio('coin')
-    run.refresh()
-    inventory(selected)
-  }
-  $('bagBack').onclick = back
-  if (!equipped) {
-    $('equip').onclick = () => {
-      p.equip[selected.slot] = selected
-      p.bag.splice(p.bag.indexOf(selected), 1, ...(current ? [current] : []))
-      run.refresh()
-      inventory(selected)
-    }
-    $('sell').onclick = () => {
-      if (!$('sell').dataset.confirm) {
-        $('sell').textContent = '換金する？'
-        $('sell').dataset.confirm = 'yes'
-        return
-      }
-      p.gold += sell(selected)
-      p.bag.splice(p.bag.indexOf(selected), 1)
-      audio('coin')
-      inventory()
-    }
-  }
+$('bag').onclick = inventory
+$('book').onclick = () => open('book', () => ui$.book())
+
+// ---- 地図 ----
+const hiddenKinds = new Set()
+function showPin() {
+  const id = pins.shift()
+  if (id !== undefined) mapWindow({ pin: id })
 }
-$('bag').onclick = () => inventory()
-let mapCache = null,
-  mapCacheKey = ''
-const mapPalettes = [
-  { water: '#1a5f6b', low: '#36586e', mid: '#b55e3c', high: '#e89e64', road: '#f8e4b8', rim: '#3ed6ae' },
-  { water: '#123845', low: '#1e4a52', mid: '#2f6e68', high: '#58a696', road: '#e5e9dc', rim: '#e83b64' },
-  { water: '#100826', low: '#2a154f', mid: '#563082', high: '#9b64c4', road: '#f4d8b5', rim: '#4bf0f5' },
-  { water: '#16b5bd', low: '#1c7c99', mid: '#d9cbb8', high: '#fff5e3', road: '#ffa638', rim: '#1d4fb8' },
-]
-function getMapRelief(w) {
-  const k = w.d + ':' + w.seed
-  if (mapCache && mapCacheKey === k) return mapCache
-  const { land } = w
-  const hx = land.halfX || 3000, hz = land.halfZ || 2000
-  const pal = mapPalettes[land.realm ?? 0]
-  const c = document.createElement('canvas')
-  c.width = 240
-  c.height = Math.round(240 * (hz / hx))
-  const ctx = c.getContext('2d')
-  const img = ctx.createImageData(c.width, c.height)
-  const hex = (h) => [parseInt(h.slice(1, 3), 16), parseInt(h.slice(3, 5), 16), parseInt(h.slice(5, 7), 16)]
-  const cWater = hex(pal.water), cLow = hex(pal.low), cMid = hex(pal.mid), cHigh = hex(pal.high), cRoad = hex(pal.road)
-  for (let py = 0; py < c.height; py++) {
-    const wz = ((py / c.height) * 2 - 1) * hz
-    for (let px = 0; px < c.width; px++) {
-      const wx = ((px / c.width) * 2 - 1) * hx
-      const info = land.macroInfo ? land.macroInfo(wx, wz) : { h: land.surface(wx, wz), mat: 6 }
-      const t = clamp((info.h + 20) / 230, 0, 1)
-      let rgb
-      if (info.h < 1) rgb = cWater
-      else if (info.mat === 7) rgb = cRoad
-      else if (t < 0.4) rgb = cLow
-      else if (t < 0.72) rgb = cMid
-      else rgb = cHigh
-      const contour = info.h > 1 ? 0.88 + 0.16 * (Math.floor(info.h / 18) % 2) : 1
-      const i = (py * c.width + px) * 4
-      img.data[i] = Math.min(255, rgb[0] * contour)
-      img.data[i + 1] = Math.min(255, rgb[1] * contour)
-      img.data[i + 2] = Math.min(255, rgb[2] * contour)
-      img.data[i + 3] = 255
-    }
-  }
-  ctx.putImageData(img, 0, 0)
-  mapCache = c
-  mapCacheKey = k
-  return c
-}
-function mapWindow() {
-  modalParent = state
+function mapWindow({ pin: id, level } = {}) {
+  const { w } = run, { crypt } = w
+  // Level 0 is the open country; the floors below it are numbered from one.
+  const shown = id !== undefined ? 0 : (level ?? crypt?.floor ?? 0)
+  if (state !== 'map') modalParent = state === 'shop' ? '' : state
   audio('ui')
-  const { land, lit = [] } = run.w
-  const sizeLabel = land.widthKm ? land.widthKm + '×' + land.depthKm + 'km' : ''
-  const cpBtns = (land.checkpoints || [])
-    .map((cp, i) => {
-      const active = lit.includes(i)
-      return (
-        '<button class="btn ' + (active ? 'main' : '') + '" data-warp="' + i + '" ' +
-        (active ? '' : 'disabled') + ' style="font-size:12px;padding:6px 10px">' +
-        (active ? '転移: ' : '未解放: ') + safeText(cp.name || '篝火' + (i + 1)) + '</button>'
-      )
-    })
-    .join('')
+  const site = id !== undefined && w.land.sites[id]
+  const sheets = crypt ? w.delves[crypt.site].floors : {}
+  const tabs = crypt && !site ? [0, ...Object.keys(sheets).map(Number)] : []
+  const legend = Object.entries(marks).map(([k, [g, name, c]]) => `<button data-kind="${k}" class="${hiddenKinds.has(k) ? 'offline' : ''}" style="--c:${c}"><i class="seal" style="--c:${c}">${g}</i>${name}</button>`).join('')
   modal(
     'map',
-    '第 ' + run.w.d + ' 域　' + zones[zone(run.w.d)] + (sizeLabel ? ' <small style="white-space:nowrap;font-size:0.7em;opacity:0.85">(' + sizeLabel + ')</small>' : ''),
-    '<canvas id="chart" width="680" height="440" style="max-width:100%;height:auto;border-radius:10px;border:1px solid #d4b47c55"></canvas>' +
-      '<p style="font-size:13px"><strong>◆ 勾玉</strong>　<span style="color:#4dffde">門 鳥居</span>　<span style="color:#73ffea">● 解放済篝火</span>　<span style="color:#fff">▲ 自分</span></p>' +
-      (cpBtns ? '<div class="row" style="flex-wrap:wrap;gap:6px">' + cpBtns + '</div>' : '') +
-      '<div class="row">' + button('mapBack', '閉じる', true) + '</div>',
+    site ? '宝の地図' : shown ? crypt.name : `第 ${w.d} 域　${zones[zone(w.d)]}`,
+    (tabs.length ? `<div class="tabs">${tabs.map((n) => `<button data-floor="${n}" class="${n === shown ? 'on' : ''}">${n ? numerals[n] + 'ノ階' : '地上'}</button>`).join('')}</div>` : '') +
+      '<div class="scroll"><canvas id="chart"></canvas>' +
+      (shown ? '' : `<div class="zoom"><button id="zin" aria-label="拡大">＋</button><button id="zout" aria-label="縮小">−</button><button id="zme" aria-label="現在地">◎</button></div><em>踏破 ${Math.round(explored(w) * 100)}%</em>`) +
+      '</div>' +
+      (shown ? '<p class="note">？ はまだ入っていない間。赤は閉ざされた門、金は鍵の扉。</p>' : `<div id="place"></div>${site ? '' : `<div class="legend">${legend}</div>`}`),
+    true,
   )
-  drawMap($('chart'))
-  document.querySelectorAll('[data-warp]').forEach((btn) => {
-    btn.onclick = () => {
-      const idx = +btn.dataset.warp
-      if (run.warp(idx)) {
+  document.querySelectorAll('[data-floor]').forEach((b) => (b.onclick = () => mapWindow({ level: Number(b.dataset.floor) })))
+  if (shown) {
+    const c = $('chart'), k = Math.min(2, devicePixelRatio || 1)
+    c.width = c.clientWidth * k
+    c.height = c.clientHeight * k
+    const hall = w.land.vaults[crypt.site].hall(shown - 1), { rooms } = hall
+    const x0 = Math.min(...rooms.map((r) => r.x - r.hx)), x1 = Math.max(...rooms.map((r) => r.x + r.hx))
+    const z0 = Math.min(...rooms.map((r) => r.z - r.hz)), z1 = Math.max(...rooms.map((r) => r.z + r.hz))
+    const scale = Math.min(c.width / (x1 - x0 + 14), c.height / (z1 - z0 + 14))
+    plan(c.getContext('2d'), w, hall, sheets[shown], { x: c.width / 2 + (w.p.x - (x0 + x1) / 2) * scale, y: c.height / 2 + (w.p.z - (z0 + z1) / 2) * scale, scale, here: shown === crypt.floor })
+    return
+  }
+  const at = w.p
+  const card = (q) => {
+    const go = (label, main = true) => button('aim', label, main)
+    let html = '', warp = false
+    if (!q) html = '<p>印を選ぶと詳しく見られる。何もない所を選ぶと、そこを目的地にできる。</p>'
+    else {
+      const far = Math.round(Math.hypot(q.x - at.x, q.z - at.z)), aimed = w.waypoint && Math.hypot(w.waypoint.x - q.x, w.waypoint.z - q.z) < 2
+      let text = q.type === 'fire' ? (q.lit ? '解放した篝火。いつでも転移できる。' : '近づけば解放できる篝火。')
+        : q.type === 'jade' ? '封印の勾玉。守り手がいる。'
+          : q.type === 'gate' ? (w.open ? '封印は解けている。くぐれば次の域へ。' : '勾玉を3つ集めると封印が解ける。')
+            : q.type === 'free' ? '' : q.off ? '踏破した場所。' : blurbs[q.kind]
+      if (q.kind === 'crypt') {
+        const u = uniques[w.land.realm * 4 + q.s.idx], got = w.p.uniques[w.land.realm * 4 + q.s.idx]
+        text = `${q.s.floors}階層　主：${lords[q.s.lord].name}<br>眠る神器：${got ? u.name + '（入手済み）' : '？？？（' + arms[u.arm].name + '）'}`
+      }
+      warp = q.type === 'fire' && q.lit && !run.delve.wave && !w.duel?.on
+      html = `<div>${site ? '<p class="gift1">埋められた秘宝の在り処に印を刺した。</p>' : ''}<strong>${q.name}</strong><small>${far >= 1000 ? (far / 1000).toFixed(1) + ' km' : far + ' m'}先</small><p>${text}</p></div><div class="row">` +
+        (warp ? button('warp', 'ここへ転移', true) : '') + (aimed ? button('unaim', '目的地から外す') : go('ここを目指す', !warp)) + (site ? button('later', '閉じる') : '') + '</div>'
+    }
+    $('place').innerHTML = html
+    if ($('later')) $('later').onclick = back
+    if ($('unaim')) $('unaim').onclick = () => {
+      w.waypoint = null
+      audio('ui')
+      card(q)
+    }
+    if ($('aim')) $('aim').onclick = () => {
+      w.waypoint = { x: q.x, z: q.z, name: q.name }
+      audio('pin')
+      if (site) back()
+      else card(q)
+    }
+    if (warp) $('warp').onclick = () => {
+      if (run.warp(q.i)) {
+        view.settle?.()
         play()
       } else {
-        btn.textContent = '転移できる足場がありません'
-        btn.disabled = true
+        $('warp').textContent = '足場がなく転移できない'
+        $('warp').disabled = true
       }
     }
-  })
-  $('mapBack').onclick = back
-}
-$('map').onclick = mapWindow
-function drawMap(canvas) {
-  const { land, gate, drops, enemies, p, open, yaw, lit = [] } = run.w,
-    ctx = canvas.getContext('2d'),
-    w = canvas.width,
-    h = canvas.height,
-    mini = w < 400
-  const hx = land.halfX || 3000, hz = land.halfZ || 2000
-  const relief = getMapRelief(run.w)
-  ctx.clearRect(0, 0, w, h)
-  ctx.save()
-  if (mini) {
-    // Rotating local tactical radar covering 900m × 900m around the player!
-    const viewR = 450
-    const scale = w / (viewR * 2)
-    ctx.translate(w * 0.5, h * 0.5)
-    ctx.rotate(-yaw)
-    ctx.scale(scale, scale)
-    ctx.translate(-p.x, -p.z)
-    ctx.drawImage(relief, -hx, -hz, hx * 2, hz * 2)
-    // Roads
-    ctx.strokeStyle = 'rgba(255,244,210,0.45)'
-    ctx.lineWidth = 22
-    for (const rd of land.roads || []) {
-      ctx.beginPath(); ctx.moveTo(rd.x0, rd.z0); ctx.lineTo(rd.x1, rd.z1); ctx.stroke()
-    }
-    const dot = (q, col, r) => {
-      ctx.fillStyle = col
-      ctx.beginPath(); ctx.arc(q.x, q.z, r, 0, TAU); ctx.fill()
-    }
-    for (const e of enemies) if (Math.hypot(e.x - p.x, e.z - p.z) < 550) dot(e, '#ff5c5c', 18)
-    for (const q of drops) if (q.kind === 'jade' && !open) dot(q, '#ffe454', 34)
-    for (let i = 0; i < (land.checkpoints || []).length; i++) {
-      const cp = land.checkpoints[i]
-      dot(cp, lit.includes(i) ? '#70ffea' : '#aaa', 24)
-    }
-    dot(gate, open ? '#52ffdd' : '#ffaa44', 44)
-    // Player chevron
-    ctx.save(); ctx.translate(p.x, p.z); ctx.rotate(yaw)
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#030818'; ctx.lineWidth = 8
-    ctx.beginPath(); ctx.moveTo(0, -34); ctx.lineTo(24, 24); ctx.lineTo(0, 12); ctx.lineTo(-24, 24); ctx.closePath()
-    ctx.stroke(); ctx.fill(); ctx.restore()
-  } else {
-    // Full 4km×6km / 6km×4km world map!
-    const pad = 18
-    const fit = Math.min((w - pad * 2) / (hx * 2), (h - pad * 2) / (hz * 2))
-    const mw = hx * 2 * fit, mh = hz * 2 * fit
-    const ox = (w - mw) * 0.5, oy = (h - mh) * 0.5
-    ctx.fillStyle = '#091322'
-    ctx.fillRect(0, 0, w, h)
-    ctx.drawImage(relief, ox, oy, mw, mh)
-    const toX = (x) => ox + (x + hx) * fit
-    const toY = (z) => oy + (z + hz) * fit
-    // Roads
-    ctx.strokeStyle = 'rgba(255,244,210,0.55)'
-    ctx.lineWidth = 3.2
-    for (const rd of land.roads || []) {
-      ctx.beginPath(); ctx.moveTo(toX(rd.x0), toY(rd.z0)); ctx.lineTo(toX(rd.x1), toY(rd.z1)); ctx.stroke()
-    }
-    // Waystone Shrines & District Labels
-    ctx.font = 'bold 12px system-ui'
-    ctx.textAlign = 'center'
-    for (let i = 0; i < (land.checkpoints || []).length; i++) {
-      const cp = land.checkpoints[i], active = lit.includes(i)
-      const sx = toX(cp.x), sy = toY(cp.z)
-      ctx.fillStyle = active ? '#73ffea' : '#bbb'
-      ctx.strokeStyle = '#091322'; ctx.lineWidth = 2.5
-      ctx.beginPath(); ctx.arc(sx, sy, active ? 6 : 4.5, 0, TAU); ctx.fill(); ctx.stroke()
-      if (cp.name) {
-        ctx.strokeText(cp.name, sx, sy - 10)
-        ctx.fillStyle = active ? '#fff8d4' : '#cbd4dc'
-        ctx.fillText(cp.name, sx, sy - 10)
-      }
-    }
-    // Magatama
-    for (const q of drops) {
-      if (q.kind !== 'jade' || open) continue
-      const sx = toX(q.x), sy = toY(q.z)
-      ctx.save(); ctx.translate(sx, sy); ctx.rotate(0.7854)
-      ctx.fillStyle = '#ffe454'; ctx.strokeStyle = '#181020'; ctx.lineWidth = 2
-      ctx.fillRect(-5.5, -5.5, 11, 11); ctx.strokeRect(-5.5, -5.5, 11, 11); ctx.restore()
-    }
-    // Goal Torii
-    const gx = toX(gate.x), gy = toY(gate.z)
-    ctx.fillStyle = open ? '#4affdc' : '#ff7b42'
-    ctx.strokeStyle = '#091322'; ctx.lineWidth = 2.5
-    ctx.fillRect(gx - 8, gy - 6, 16, 4); ctx.strokeRect(gx - 8, gy - 6, 16, 4)
-    ctx.fillRect(gx - 6, gy - 2, 4, 10); ctx.fillRect(gx + 2, gy - 2, 4, 10)
-    // Player
-    const px = toX(p.x), py = toY(p.z)
-    ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI - p.ang)
-    ctx.fillStyle = '#fff'; ctx.strokeStyle = '#091322'; ctx.lineWidth = 2
-    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(7, 7); ctx.lineTo(0, 3); ctx.lineTo(-7, 7); ctx.closePath()
-    ctx.stroke(); ctx.fill(); ctx.restore()
-    // 1 km Scale Bar
-    const barPx = 1000 * fit
-    ctx.fillStyle = '#fff'
-    ctx.fillRect(ox + 14, oy + mh - 20, barPx, 4)
-    ctx.strokeStyle = '#091322'; ctx.lineWidth = 3
-    ctx.strokeText('1 km', ox + 14 + barPx * 0.5, oy + mh - 26)
-    ctx.fillText('1 km', ox + 14 + barPx * 0.5, oy + mh - 26)
   }
-  ctx.restore()
+  chart = new Chart($('chart'), w, { player: at, onpick: (q) => (audio('ui'), card(q)), hidden: hiddenKinds })
+  $('zin').onclick = () => chart.scale(1.5)
+  $('zout').onclick = () => chart.scale(1 / 1.5)
+  $('zme').onclick = () => Object.assign(chart, { x: at.x, z: at.z })
+  document.querySelectorAll('[data-kind]').forEach((b) => (b.onclick = () => {
+    const k = b.dataset.kind
+    hiddenKinds[hiddenKinds.has(k) ? 'delete' : 'add'](k)
+    b.classList.toggle('offline', hiddenKinds.has(k))
+  }))
+  if (site) {
+    $('place').innerHTML = '<p>古い地図の印を写し取っている…</p>'
+    chart.reveal(site, () => {
+      audio('pin')
+      $('panel').classList.add('thud')
+      card(chart.picked)
+    })
+  } else card(null)
 }
+const blurbs = {
+  camp: '妖が葛籠を囲んで騒いでいる。全員討てば中身が手に入る。',
+  bounty: '名のある妖とその手下。討てば宝の地図と星鉄が手に入る。',
+  cursed: '開けると妖に囲まれるが、中身は極上。',
+  hokora: '近づいて祈ると、最大体力と攻撃がずっと上がる。',
+  trial: '光の輪を時間内にくぐり抜ける度胸試し。',
+  meteor: '落ちた星が地面に埋まっている。掘れば星鉄。',
+  merchant: '丸薬・宝の地図・珍しい得物を商い、特性の打ち直しも請け負う。',
+  treasure: '地図の印。光の柱の真下を深く掘ると秘宝がある。',
+}
+$('map').onclick = () => mapWindow()
 function labels(dt, depth) {
-  const { p, enemies, open, gate, drops, boss } = run.w,
+  const { p } = run.w,
     w = innerWidth,
     h = innerHeight
   tip.clearRect(0, 0, w, h)
-  if (depth > 1.5 || view.close) {
+  if ((depth > 1.5 && !view.inside) || view.close || view.inside > 0.5) {
     const shade = tip.createRadialGradient(w * 0.5, h * 0.52, h * 0.23, w * 0.5, h * 0.5, h * 0.81)
     shade.addColorStop(0, 'rgba(12,13,49,0)')
     shade.addColorStop(1, 'rgba(12,13,49,.48)')
     tip.fillStyle = shade
     tip.fillRect(0, 0, w, h)
     // Echoes outline only nearby, occluded spaces under the rock.
-    for (const [x, y, z, rx, ry, rz] of run.w.land.holes) {
+    for (const [x, y, z, rx, ry, rz] of run.w.land.holes || []) {
       const dx = x - p.x,
         dy = y - p.y - 1,
         dz = z - p.z,
@@ -982,49 +900,7 @@ function labels(dt, depth) {
       tip.restore()
     }
   }
-  const target = open
-    ? gate
-    : boss
-      ? enemies.find((e) => e.kind === 'boss')
-      : drops.filter((q) => q.kind === 'jade').sort((a, b) => dist(a, p) - dist(b, p))[0]
-  const { yaw } = run.w
-  if (target && !view.aimBomb && !enemies.some((e) => e.wind > 0 || e.echo)) {
-    const dx = target.x - p.x,
-      dz = target.z - p.z
-    const u = dx * Math.cos(yaw) + dz * Math.sin(yaw),
-      v = dz * Math.cos(yaw) - dx * Math.sin(yaw)
-    const dy = Math.round(target.y - p.y)
-    const color = open ? '#6dffde' : boss ? '#ff8c76' : '#ffdc79'
-    const [px, py] = view.project(target, 1.8)
-    if ((px < 30 || px > w - 30 || py < 80 || py > h * 0.84 || Math.abs(dy) > 3) && dist(p, target) > 2) {
-      const a = Math.atan2(v, u)
-      const r = clamp(Math.min(w, h) * 0.28, 75, 222)
-      tip.save()
-      tip.translate(w / 2 + Math.cos(a) * r, h * 0.47 + Math.sin(a) * r * 0.8)
-      tip.shadowColor = '#06101b'
-      tip.shadowBlur = 4
-      tip.lineJoin = 'round'
-      tip.lineWidth = 3
-      tip.strokeStyle = '#16161e'
-      tip.fillStyle = color
-      tip.beginPath()
-      tip.moveTo(0, -7)
-      tip.lineTo(6, 0)
-      tip.lineTo(0, 7)
-      tip.lineTo(-6, 0)
-      tip.closePath()
-      tip.stroke()
-      tip.fill()
-      const dRaw = dist(p, target)
-      const label =
-        dRaw >= 1000 ? (dRaw / 1000).toFixed(1) + ' km' : dRaw >= 25 ? Math.ceil(dRaw) + ' m' : Math.abs(dy) > 4 ? (dy > 0 ? '↑' : '↓') + Math.abs(dy) + 'm' : Math.ceil(dRaw) + 'm'
-      tip.font = 'bold 12px system-ui'
-      tip.textAlign = 'center'
-      tip.strokeText(label, 0, 21)
-      tip.fillText(label, 0, 21)
-      tip.restore()
-    }
-  }
+  beacons(w, h)
   if (
     (held.dig || pressed.KeyF || pressed.KeyX) &&
     !view.aimBomb &&
@@ -1094,9 +970,114 @@ function labels(dt, depth) {
   }
   tip.globalAlpha = 1
 }
+// Signs that float over the things worth walking to, plus whatever the
+// second sight has just picked up through the rock.
+function beacons(w, h) {
+  if (view.aimBomb) return
+  const { p, crypt, drops, open, gate, pings = [], land } = run.w
+  const say = (text, x, y, color, size = 12) => {
+    tip.font = '800 ' + size + 'px system-ui'
+    tip.textAlign = 'center'
+    tip.lineWidth = 3.5
+    tip.lineJoin = 'round'
+    tip.strokeStyle = '#100c1cdd'
+    tip.strokeText(text, x, y)
+    tip.fillStyle = color
+    tip.fillText(text, x, y)
+  }
+  const far = (d) => (d >= 1000 ? (d / 1000).toFixed(1) + 'km' : Math.ceil(d) + 'm')
+  const at = (q, up) => {
+    const [x, y] = view.project(q, up)
+    return x > 16 && x < w - 16 && y > 60 && y < h * 0.88 ? [x, y] : null
+  }
+  const fighting = threat(12)
+  if (!crypt && !fighting) {
+    const { waypoint: goal, pins: stuck = [] } = run.w
+    const jade = open ? null : drops.filter((q) => q.kind === 'jade').sort((a, b) => dist(a, p) - dist(b, p))[0]
+    for (const [q, text, color, up] of [
+      [goal && { ...goal, y: land.macroInfo(goal.x, goal.z).h }, goal?.name, '#ff9db0', 3.4],
+      [!goal && jade, '勾玉', '#ffe27a', 2.6],
+      [open && gate, '鳥居', '#7dffe4', 6],
+      ...drops.filter((q) => q.first).map((q) => [q, '葛籠', '#ffc965', 2]),
+    ]) {
+      if (!q) continue
+      const d = Math.hypot(q.x - p.x, q.z - p.z), xy = d > 7 && at(q, up)
+      if (!xy) continue
+      tip.globalAlpha = d > 60 ? 0.85 : 1
+      tip.fillStyle = color
+      tip.beginPath()
+      tip.moveTo(xy[0], xy[1] + 7)
+      tip.lineTo(xy[0] - 5, xy[1])
+      tip.lineTo(xy[0] + 5, xy[1])
+      tip.fill()
+      say(text + ' ' + far(d), xy[0], xy[1] - 6, color)
+    }
+    for (const id of stuck) {
+      const s = land.sites[id]
+      if (done(run.w, id)) continue
+      const d = Math.hypot(s.x - p.x, s.z - p.z), deep = drops.find((q) => q.site === id)
+      const xy = d < 420 && at({ x: s.x, y: Math.max(s.y, p.y - 1), z: s.z }, d < 9 ? 0.2 : 1.2)
+      if (!xy) continue
+      pin(tip, xy[0], xy[1], d < 9 ? 11 : 8.5, 3 + 3 * Math.sin(run.w.time * 4))
+      say(d < 9 && deep ? `真下へ ${Math.max(1, Math.round(p.y - deep.y))}m` : far(d), xy[0], xy[1] + 17, '#ffd1c8')
+    }
+  }
+  tip.globalAlpha = 1
+  const signs = { chest: ['箱', '#ffc965'], secret: ['隠', '#d9b0ff'], jade: ['玉', '#ffe454'], kodama: ['木', '#b8ffc4'], relic: ['宝', '#ffd64f'], star: ['星', '#7de8ff'], key: ['鍵', '#ffc531'], potion: ['薬', '#ff8fa4'], arm: ['神', '#ff8d72'] }
+  for (const q of pings) {
+    let [x, y] = view.project(q, 0.8)
+    if (x < 0 || y < 0 || x > w || y > h) continue
+    const m = marks[q.kind], [g, c] = signs[q.kind] || (m ? [m[0], m[2]] : ['？', '#fff'])
+    const k = Math.min(1, q.t), r = 13 + 3 * Math.sin(q.t * 6)
+    tip.save()
+    tip.globalAlpha = k
+    tip.shadowColor = c
+    tip.shadowBlur = 12
+    tip.beginPath()
+    tip.arc(x, y, r, 0, TAU)
+    tip.fillStyle = '#120d22d0'
+    tip.fill()
+    tip.lineWidth = 2
+    tip.strokeStyle = c
+    tip.stroke()
+    tip.shadowBlur = 0
+    tip.fillStyle = c
+    tip.font = "900 14px 'Hiragino Mincho ProN','Yu Mincho',serif"
+    tip.textAlign = 'center'
+    tip.fillText(g, x, y + 5)
+    tip.restore()
+    say(far(dist(q, p)), x, y + r + 13, c, 11)
+  }
+}
+// The first hour teaches one loop: chest, map, dig, camp, labyrinth.
+function lesson() {
+  const { w } = run, { p } = w
+  if (w.d > 1 || w.crypt) return null
+  if (w.drops.some((q) => q.first === 1)) return '光る葛籠を開けよう'
+  if (!Object.keys(p.relics).length && w.pins.length) return '地図のピンの真下を掘ろう'
+  if (!p.tally.camps) return '妖の野営を鎮めよう'
+  if (!p.tally.crypts) return '紫の光柱の足元から、迷宮へ降りよう'
+  return null
+}
+function updateTasks() {
+  const { p } = run.w, first = lesson()
+  const key = (first || '') + p.errands.map((q) => q.id + ':' + q.have).join()
+  const el = $('tasks')
+  if (el.dataset.key === key) return
+  const before = el.dataset.key
+  el.dataset.key = key
+  el.innerHTML = (first ? `<div class="lead"><i>導</i>${first}</div>` : '') +
+    p.errands.map((q) => `<div><i>任</i>${errands[q.id].text(q.need)}　<b>${q.have}/${q.need}</b></div>`).join('')
+  if (before) {
+    el.classList.remove('stir')
+    void el.offsetWidth
+    el.classList.add('stir')
+  }
+}
 function updateHUD(dt) {
   const { w, s } = run,
-    { p, d, boss, jade, open, enemies } = w
+    { p, enemies } = w,
+    { jade, open, boss } = w
   ui('health', p.hp + ' / ' + s.hp)
   ui('power', p.ki + ' / 100')
   ui('level', p.level)
@@ -1117,8 +1098,13 @@ function updateHUD(dt) {
     hint(coarse.matches ? '右下の「浮上」をタップで地上へ' : '<kbd>C</kbd> 浮上　天井を抜けて地上へ', 4200)
     $('hint').dataset.ascent = '1'
   }
-  $('travel').hidden = !(rising || p.boring > 0 || p.climbing)
-  if (rising) {
+  const { trial } = w
+  $('travel').hidden = !(rising || p.boring > 0 || p.climbing || trial)
+  $('travel').classList.toggle('race', !!trial)
+  if (trial) {
+    ui('axis', `輪 ${trial.next} / ${trial.rings.length}`)
+    ui('volume', Math.max(0, trial.time).toFixed(1) + ' 秒')
+  } else if (rising) {
     ui('axis', '浮上中')
     ui('volume', '↑ ' + Math.max(0, Math.round(rising.to.y - p.y)) + ' m')
   } else if (!$('travel').hidden) {
@@ -1138,22 +1124,51 @@ function updateHUD(dt) {
     )
     ui('volume', Math.round(p.dug) + ' m³')
   }
-  ui('altitude', (depth >= 0.5 ? '地下 ' + Math.round(depth) : '標高 ' + Math.round(p.y)) + ' m')
+  ui('altitude', w.crypt ? (w.crypt.keys ? `鍵 ${w.crypt.keys}` : `地下 ${numerals[w.crypt.floor]}階`) : (depth >= 0.5 ? '地下 ' + Math.round(depth) : '標高 ' + Math.round(p.y)) + ' m')
   $('hp').style.width = (100 * p.hp) / s.hp + '%'
   $('ki').style.width = p.ki + '%'
   $('xp').style.width = (100 * p.xp) / nextXP(p) + '%'
   $('danger').style.opacity = p.hit * 5
-  const b = boss && enemies.find((e) => e.kind === 'boss')
-  if ($('quest').dataset.key !== jade + ':' + open) {
-    $('quest').dataset.key = jade + ':' + open
-    $('goal').innerHTML = open
-      ? icon('gate') + '光る鳥居を目指せ'
-      : b
-        ? '獄門将軍を倒せ'
-        : icon('jade') + '勾玉を集める　' + jade + ' / 3'
-    $('bossbar').hidden = !b
+  const b = enemies.find((e) => (e.girth || e.kind === 'boss' || e.chief) && e.hp > 0 && dist(e, p) < 60)
+  const goalKey = jade + ':' + open + ':' + !!w.crypt + (w.crypt ? w.crypt.keys + ':' + w.crypt.beaten + w.crypt.ready : '')
+  if ($('goal').dataset.key !== goalKey) {
+    $('goal').dataset.key = goalKey
+    $('goal').innerHTML = w.crypt
+      ? w.crypt.beaten
+        ? icon('gate') + '浮上して地上へ戻ろう'
+        : w.crypt.last
+          ? icon('jade') + (w.crypt.keys ? '封じの扉を開けろ' : '最奥の主を討て')
+          : icon('down') + (w.crypt.ready ? '縦穴から次の階へ飛び降りろ' : w.crypt.keys ? '封じの扉を開けろ' : '鍵を見つけ、封じの間へ')
+      : open
+        ? icon('gate') + '光る鳥居をくぐれ'
+        : icon('jade') + `勾玉　${Math.min(3, jade)} / 3` + (boss && jade < 3 ? '　<small>揃えば将軍が来る</small>' : '')
   }
-  if (b) $('bossbar').firstChild.style.width = (100 * b.hp) / b.max + '%'
+  $('boss').hidden = !b
+  if (b) {
+    ui$text('boss', title(b))
+    $('bossbar').firstChild.style.width = (100 * b.hp) / b.max + '%'
+    ui('plates', '◆'.repeat(Math.max(0, b.armor || 0)))
+  }
+  ui$pill(p)
+  const kit = (p.equip[0]?.name || '') + '|' + (p.spare?.name || '')
+  if ($('swap').dataset.kit !== kit) {
+    $('swap').dataset.kit = kit
+    $('held').innerHTML = icon(itemIcon(p.equip[0]))
+    $('held').style.color = hues[p.equip[0].grade]
+    $('sub').innerHTML = p.spare ? icon(itemIcon(p.spare)) : ''
+    $('swap').querySelector('span').textContent = p.equip[0].name
+    $('swap').disabled = !p.spare
+  }
+  $('sense').lastElementChild.style.height = (p.senseCd / 5) * 100 + '%'
+  $('use').hidden = !run.prompt
+  if (run.prompt && $('use').querySelector('span').textContent !== run.prompt.label) $('use').querySelector('span').textContent = run.prompt.label
+  $('sprint').classList.toggle('active', galloping)
+  updateTasks()
+  horizonTimer -= dt
+  if (!w.crypt && (horizonTimer <= 0 || !dt)) {
+    horizon($('compass'), w)
+    horizonTimer = 1 / 30
+  }
   $('bomb').firstChild.hidden = !p.bombCd
   $('bomb').querySelector('em').textContent = p.bombCd ? (Math.ceil(p.bombCd * 10) / 10).toFixed(1) : ''
   uiBomb(view.aimBomb)
@@ -1163,10 +1178,20 @@ function updateHUD(dt) {
   $('spell').querySelector('em').textContent = p.ki >= s.cost ? '' : s.cost - p.ki
   mapTimer -= dt
   if (mapTimer <= 0 || dt === 0) {
-    drawMap($('map').firstChild)
-    mapTimer = 0.23
+    radar($('map').firstChild, w, run.delve)
+    mapTimer = 0.1
   }
   labels(dt, depth)
+}
+let horizonTimer = 0
+const ui$text = (id, text) => {
+  const el = $(id).firstElementChild
+  if (el.textContent !== text) el.textContent = text
+}
+function ui$pill(p) {
+  const el = $('pill').querySelector('strong'), text = p.pills + '/' + pillCap(p)
+  if (el.textContent !== text) el.textContent = text
+  $('pill').classList.toggle('urgent', p.pills > 0 && p.hp < run.s.hp * 0.35)
 }
 function uiBomb(preview) {
   const el = $('bomb').querySelector('span'),
@@ -1218,11 +1243,23 @@ function activate(a) {
     else if (!run.ascend()) toast('足場がありません　一時停止から帰還できます', '#ffe69d', 2600)
     return
   }
+  if (a === 'use') return interact()
+  if (a === 'swap') {
+    if (!run.swap()) toast('控えの得物がない　装備画面で「控えに入れる」', '#ffe0a6', 1700)
+    return
+  }
+  if (a === 'pill') {
+    if (!run.pill()) toast(run.w.p.pills ? '体力は満ちている' : '丸薬がない　行商か葛籠で手に入る', '#ffb7c4', 1300)
+    return
+  }
+  if (a === 'sense') return void run.sense()
+  if (a === 'sprint') return
   if (a === 'attack') delayedAttack = 0.22
   else if (a === 'spell' && run.w.p.ki < run.s.cost)
     toast('あと ' + (run.s.cost - run.w.p.ki) + ' 忍気　掘削で回復', '#8aeaff', 1150)
   else queued[a] = true
 }
+let idle = 0
 function controls(dt) {
   if (run.ascent) return {}
   const x = input.x + Number(!!pressed.KeyD) - Number(!!pressed.KeyA)
@@ -1244,6 +1281,20 @@ function controls(dt) {
     heading = w.p.ang - (bore.turn - bore.applied)
     bore.applied = bore.turn
   }
+  // Keep a giant in sight and lean into long turns, but never fight the
+  // player's own hand on the camera.
+  rested = cameraDrag?.moved || aiming || turn || incline ? 0 : rested + dt
+  if (rested > 0.35) {
+    const foe = w.enemies.find((e) => (e.girth || e.kind === 'boss') && e.hp > 0 && !e.under)
+    if (foe) {
+      const off = Math.atan2(foe.x - w.p.x, w.p.z - foe.z) - w.yaw
+      const a = off - TAU * Math.round(off / TAU)
+      if (Math.abs(a) > 0.3 && dist(foe, w.p) > 1.2) w.yaw += (a - Math.sign(a) * 0.3) * (1 - Math.exp(-dt * 5))
+    } else if (rested > 0.9 && Math.abs(x) > 0.25 && (w.p.sprint > 0.3 || (w.crypt && coarse.matches)) && !threat()) w.yaw += x * dt * (w.crypt ? 1.25 : 0.62)
+  }
+  if (galloping && !Math.hypot(x, z)) {
+    if ((idle += dt) > 0.5) galloping = false
+  } else idle = 0
   const r = Math.max(1, Math.hypot(x, z)),
     c = Math.cos(w.yaw),
     s = Math.sin(w.yaw)
@@ -1254,7 +1305,8 @@ function controls(dt) {
     down: held.down || pressed.KeyQ,
     up: pressed.KeyX,
     dig: held.dig || pressed.KeyF,
-    sprint: held.sprint || pressed.ShiftLeft || pressed.ShiftRight,
+    sprint: galloping || pressed.ShiftLeft || pressed.ShiftRight,
+    hold: held.jump || pressed.Space,
     heading,
     tilt: bore?.tilt ?? keyTilt,
     ...queued,
@@ -1364,6 +1416,7 @@ for (const el of [$('stick'), $('stage')]) {
         $('stick').firstChild.removeAttribute('style')
       }
 }
+for (const a of ['use', 'swap', 'pill', 'sense']) $(a).onclick = () => state === 'play' && !run.ascent && (resumeAudio(), activate(a))
 for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down', 'sprint', 'ascend']) {
   const el = $(a)
   el.onpointerdown = (e) => {
@@ -1372,6 +1425,8 @@ for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down', 'sprint', 'as
     resumeAudio()
     el.setPointerCapture(e.pointerId)
     held[a] = true
+    if (a === 'sprint') galloping = !galloping
+    else if (a !== 'jump') galloping = false
     if (a === 'dig') bore = { x: e.clientX, y: e.clientY, tilt: 0, turn: 0, applied: 0 }
     activate(a)
     el.classList.add('pressed')
@@ -1408,7 +1463,7 @@ addEventListener('keydown', (e) => {
     $('start').click()
     return
   }
-  if ((state === 'bag' && k === 'KeyE') || (state === 'map' && k === 'KeyM')) {
+  if ((state === 'bag' && k === 'KeyE') || (state === 'map' && k === 'KeyM') || (state === 'book' && k === 'KeyN') || (state === 'shop' && k === 'KeyG')) {
     if (!e.repeat) back()
     return
   }
@@ -1436,6 +1491,11 @@ addEventListener('keydown', (e) => {
       'KeyE',
       'KeyM',
       'KeyP',
+      'KeyG',
+      'KeyV',
+      'KeyZ',
+      'KeyH',
+      'KeyN',
       'ShiftLeft',
       'ShiftRight',
     ].includes(k)
@@ -1449,8 +1509,13 @@ addEventListener('keydown', (e) => {
   }
   if (k === 'KeyR') {
     clearInput()
-    run.surface()
+    if (run.w.crypt) toast('「浮上」で、天井を抜けて真上の地表へ出られる', '#ffe69d', 1800)
+    else if (!run.w.duel?.on) run.surface()
     save()
+    return
+  }
+  if (k === 'KeyN') {
+    open('book', () => ui$.book())
     return
   }
   if (k === 'KeyE') {
@@ -1492,6 +1557,7 @@ addEventListener('blur', () => {
 })
 addEventListener('pagehide', save)
 const tick = 1 / 60
+let hush = 0
 function loop(now) {
   requestAnimationFrame(loop)
   if (
@@ -1515,10 +1581,12 @@ function loop(now) {
     while (bank >= tick) {
       const result = run.step(tick, controls(tick))
       bank -= tick
-      if (result) {
+      // Nobody studies a scroll with a club above the head.
+      if (result && !(result === 'choice' && threat(20))) {
         ;({ dead, choice, descend })[result]()
         break
       }
+      if (state !== 'play') break
     }
     if (clock >= 2) {
       save()
@@ -1527,6 +1595,21 @@ function loop(now) {
   } else run.w.time += dt
   view.aimBomb = !!aiming
   view.draw(dt)
+  if (state !== 'play') return
+  report()
+  if (run.w.waypoint && Math.hypot(run.w.waypoint.x - run.w.p.x, run.w.waypoint.z - run.w.p.z) < 9) {
+    run.w.waypoint = null
+    feed('目的地に着いた', '#ff9db0')
+  }
+  audio(run.w.enemies.some((e) => e.girth || e.kind === 'boss') ? 'mood:boss' : run.w.crypt ? 'mood:crypt' : 'mood:field')
   updateHUD(dt)
+  // Discoveries wait for the dust to settle before they take the screen.
+  if ((pins.length || reveals.length) && !threat(18)) {
+    if ((hush += dt) > 0.9) {
+      hush = 0
+      if (reveals.length) ui$.reveal(...reveals.shift(), play)
+      else showPin()
+    }
+  } else hush = 0
 }
 requestAnimationFrame(loop)
