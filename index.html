@@ -8,7 +8,7 @@
 <meta name="description" content="忍法・土遁で大地に潜れ。土を掘り、岩を飛ばし、妖の群れを斬り抜ける3DアクションRPG。">
 <title>影掘り － 地脈の章 － | KAGEHORI</title>
 <link rel="icon" href="./assets/mark.svg">
-<link rel="stylesheet" href="./style.css?v=6.0.1">
+<link rel="stylesheet" href="./style.css?v=6.1.0">
 </head>
 <body>
 <canvas id="stage" aria-label="影掘り 3Dゲーム画面"></canvas>
@@ -47,6 +47,7 @@
  <canvas id="tips"></canvas>
  <div id="stick"><div></div></div>
  <div id="controls">
+   <button id="ascend" hidden aria-label="浮上して地上へ出る" aria-keyshortcuts="C" title="天井をすり抜けて地上へ出る"><b data-icon="ascend"></b><span>浮上</span><kbd>C</kbd></button>
    <button id="bomb" aria-label="爆弾を投げる" title="タップで投げる・押したまま動かして狙う"><i hidden></i><b data-icon="bomb"></b><span>爆弾</span><kbd>B</kbd><em></em></button>
    <button id="jump" aria-label="跳ぶ" title="空中でもう一度で二段跳び"><b data-icon="jump"></b><span>跳ぶ</span><kbd>Space</kbd></button>
    <button id="dig" aria-label="土遁で掘る" title="長押しで水平掘り・左スティックで方向、上下スライドで傾きを調整"><b data-icon="drill"></b><span>土遁</span><kbd>F</kbd></button>
@@ -61,5 +62,5 @@
 <div id="dialog" hidden><section role="dialog" aria-modal="true" aria-labelledby="heading" id="panel"></section></div>
 <noscript>影掘りを遊ぶには JavaScript を有効にしてください。</noscript>
 <script type="importmap">{"imports":{"three":"./assets/three.js"}}</script>
-<script type="module" src="./main.js?v=6.0.1"></script>
+<script type="module" src="./main.js?v=6.1.0"></script>
 </body></html>

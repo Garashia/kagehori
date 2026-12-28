@@ -277,6 +277,15 @@ function effect(event) {
       note(t + 0.015, 'sine', 3015 * r, 710, 0.169, 0.072, mix, 0.016)
       note(t + 0.036, 'air', 5311, 705, 0.22, 0.25)
       break
+    case 'ascend':
+      note(t, 'air', 160, 3100, 0.76, 0.39, mix, 0.13)
+      note(t, 'sine', hz(-12), hz(12), 0.52, 0.11, mix, 0.06)
+      chime([0, 7, 12, 17], 0.099, 0.075)
+      break
+    case 'emerge':
+      note(t, 'air', 2060, 310, 0.33, 0.19)
+      chime([19, 24, 31], 0.05, 0.084)
+      break
     case 'sail':
       note(t, 'air', 321 * r, 2380, 0.69, 0.38, mix, 0.141)
       note(t + 0.056, 'air', 1360, 387, 0.81, 0.31, mix, 0.19)

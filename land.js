@@ -1,5 +1,5 @@
 import * as T from 'three'
-import { CHUNK_SPAN, CHUNK_N, CHUNK_STEP } from './world.js?v=6.0.1'
+import { CHUNK_SPAN, CHUNK_N, CHUNK_STEP } from './world.js?v=6.1.0'
 
 // Distant clipmap rings and local density meshes share the same terrain material.
 const nearStep = 1.5

@@ -1,6 +1,6 @@
-import { inFrame, guides } from './signals.js?v=6.0.1'
-import { direct } from './encounter.js?v=6.0.1'
-import { View } from './scene.js?v=6.0.1'
+import { inFrame, guides } from './signals.js?v=6.1.0'
+import { direct } from './encounter.js?v=6.1.0'
+import { View } from './scene.js?v=6.1.0'
 import {
   Run,
   create,
@@ -21,9 +21,9 @@ import {
   clamp,
   dist,
   TAU,
-} from './core.js?v=6.0.1'
-import { icon } from './icons.js?v=6.0.1'
-import { audio } from './audio.js?v=6.0.1'
+} from './core.js?v=6.1.0'
+import { icon } from './icons.js?v=6.1.0'
+import { audio } from './audio.js?v=6.1.0'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
@@ -62,7 +62,7 @@ try {
 }
 function save() {
   if (!run) return
-  saved = run.w
+  saved = run.snapshot()
   try {
     localStorage.setItem(key, JSON.stringify(saved))
   } catch {
@@ -142,12 +142,14 @@ const actionKeys = {
   KeyF: 'dig',
   KeyQ: 'down',
   KeyX: 'up',
+  KeyC: 'ascend',
 }
 let mapTimer = 0,
   delayedAttack = 0,
   last = 0,
   bank = 0,
-  ready = false
+  ready = false,
+  shownAscentHint = false
 function resize() {
   if (view) {
     view.resize()
@@ -173,6 +175,7 @@ function toast(message, color = '#ffdf8d', time = 2200) {
 function hint(text, ms = 4600) {
   clearTimeout(hintID)
   $('hint').innerHTML = text
+  delete $('hint').dataset.ascent
   if (ms) hintID = setTimeout(() => ($('hint').textContent = ''), ms)
 }
 function event(type, q, v, i) {
@@ -194,6 +197,15 @@ function event(type, q, v, i) {
     toast(v, i)
   }
   if (type === 'take' && q.kind === 'jade') pop('勾玉 +1', '#ffdc61')
+  if (type === 'ascend') {
+    clearInput()
+    hint('')
+    $('toast').textContent = ''
+  }
+  if (type === 'emerge') {
+    clearInput()
+    save()
+  }
   if (type === 'return') toast('地表に帰還', '#9bffdc', 1300)
   if (type === 'waystone') toast('篝火を解放　' + (q.name || ''), '#ffe58f', 2500)
   if (type === 'gate') toast('封印解除　光る鳥居を目指せ', '#6ffff0', 3400)
@@ -224,6 +236,7 @@ function setWorld(w) {
   clock = 0
   mapTimer = 0
   ready = false
+  shownAscentHint = false
   $('title').hidden = true
   $('hud').hidden = false
   $('floor').innerHTML =
@@ -373,8 +386,12 @@ function help() {
       '<strong>地形をタップ</strong>して穴を開ける。<strong>「土遁」（F）</strong>は左スティックの方向へ水平掘り。縦穴は「真下」（Q）。地下の深さはその場所の地表から測る。硬岩は同じ所を3回掘るか、爆弾で崩そう。',
     ],
     [
+      'ascend',
+      '<strong>地下で「浮上」（C）を1回</strong>。天井をすり抜けて真上の地表へ。真上が穴なら近くの足場へ出る。忍気は不要で、掘った穴も残る。',
+    ],
+    [
       'jump',
-      '<strong>二段跳び・壁登り・壁蹴り</strong>で断崖を越えられる。「地表へ戻る」で帰還地点の近くにある安全な足場へ戻れる。',
+      '<strong>二段跳び・壁登り・壁蹴り</strong>で断崖を越えられる。篝火の近くに戻るには、一時停止から「帰還地点へ戻る」を選ぼう。',
     ],
     [
       'slash',
@@ -390,7 +407,7 @@ function help() {
     '遊び方',
     '<div class="help"><div class="explain">' +
       lines.map(([name, s]) => icon(name) + '<p>' + s + '</p>').join('') +
-      '</div><h3>キーボード</h3><p>WASD で移動、Shift で疾走、ドラッグか矢印で視点変更。B で爆弾（長押し照準）、クリックまたは F で掘削、Q で真下、X で真上。Space で跳ぶ、J で斬撃、K で影走り、L で忍術。R で篝火へ帰還、E で装備、M で広域地図・転移、Esc で一時停止。</p></div><div class="row">' +
+      '</div><h3>キーボード</h3><p>WASD で移動、Shift で疾走、ドラッグか矢印で視点変更。B で爆弾（長押し照準）、クリックまたは F で掘削、Q で真下、X で真上を掘る。C で浮上、Space で跳ぶ、J で斬撃、K で影走り、L で忍術。R で篝火へ帰還、E で装備、M で広域地図・転移、Esc で一時停止。</p></div><div class="row">' +
       button('ok', '閉じる', true) +
       '</div>',
   )
@@ -412,7 +429,8 @@ function pause() {
       Math.round(p.dug) +
       ' m³</p><div class="stack">' +
       button('go', '探索を再開', true) +
-      button('recall', '地表へ戻る') +
+      (run.canAscend() ? button('riseHere', '浮上して真上の地表へ') : '') +
+      button('recall', '帰還地点へ戻る') +
       button('gear', '装備・強化') +
       button('manual', '遊び方') +
       button('home', 'タイトルへ') +
@@ -428,6 +446,10 @@ function pause() {
       'データを初期化</button>',
   )
   $('go').onclick = play
+  if ($('riseHere')) $('riseHere').onclick = () => {
+    play()
+    activate('ascend')
+  }
   $('recall').onclick = () => {
     run.surface()
     play()
@@ -1084,8 +1106,22 @@ function updateHUD(dt) {
     shards.dataset.count = p.shards
     Array.from(shards.children).forEach((node, i) => node.classList.toggle('charged', p.shards > i))
   }
-  $('travel').hidden = !(p.boring > 0 || p.climbing)
-  if (!$('travel').hidden) {
+  const depth = run.depth()
+  const rising = run.ascent
+  const canAscend = run.canAscend(depth)
+  $('ascend').hidden = !(canAscend || rising)
+  $('ascend').classList.toggle('pressed', !!rising)
+  if (!canAscend && $('hint').dataset.ascent) hint('')
+  if (!shownAscentHint && canAscend && state === 'play') {
+    shownAscentHint = true
+    hint(coarse.matches ? '右下の「浮上」をタップで地上へ' : '<kbd>C</kbd> 浮上　天井を抜けて地上へ', 4200)
+    $('hint').dataset.ascent = '1'
+  }
+  $('travel').hidden = !(rising || p.boring > 0 || p.climbing)
+  if (rising) {
+    ui('axis', '浮上中')
+    ui('volume', '↑ ' + Math.max(0, Math.round(rising.to.y - p.y)) + ' m')
+  } else if (!$('travel').hidden) {
     ui(
       'axis',
       p.climbing
@@ -1102,7 +1138,6 @@ function updateHUD(dt) {
     )
     ui('volume', Math.round(p.dug) + ' m³')
   }
-  const depth = run.depth()
   ui('altitude', (depth >= 0.5 ? '地下 ' + Math.round(depth) : '標高 ' + Math.round(p.y)) + ' m')
   $('hp').style.width = (100 * p.hp) / s.hp + '%'
   $('ki').style.width = p.ki + '%'
@@ -1139,7 +1174,7 @@ function uiBomb(preview) {
   if (el.textContent !== label) el.textContent = label
 }
 function startAim(e) {
-  if (aiming || state !== 'play') return
+  if (aiming || state !== 'play' || run.ascent) return
   resumeAudio()
   wake()
   aiming = { id: e?.pointerId ?? 'key', x: e?.clientX, y: e?.clientY, yaw: run.w.yaw, pitch: run.w.pitch }
@@ -1176,13 +1211,20 @@ $('bomb').onclick = (e) => {
   if (e.detail === 0 && state === 'play') activate('bomb')
 }
 function activate(a) {
+  if (run.ascent) return
   wake()
+  if (a === 'ascend') {
+    if (!run.canAscend()) toast('地下で使える術です', '#b6ffe9', 1200)
+    else if (!run.ascend()) toast('足場がありません　一時停止から帰還できます', '#ffe69d', 2600)
+    return
+  }
   if (a === 'attack') delayedAttack = 0.22
   else if (a === 'spell' && run.w.p.ki < run.s.cost)
     toast('あと ' + (run.s.cost - run.w.p.ki) + ' 忍気　掘削で回復', '#8aeaff', 1150)
   else queued[a] = true
 }
 function controls(dt) {
+  if (run.ascent) return {}
   const x = input.x + Number(!!pressed.KeyD) - Number(!!pressed.KeyA)
   const z = input.z + Number(!!pressed.KeyS) - Number(!!pressed.KeyW)
   const w = run.w
@@ -1250,7 +1292,7 @@ function tapGround(e) {
 }
 for (const el of [$('stick'), $('stage')]) {
   el.onpointerdown = (e) => {
-    if (state !== 'play') return
+    if (state !== 'play' || run.ascent) return
     e.preventDefault()
     resumeAudio()
     const a = el === $('stick')
@@ -1322,10 +1364,10 @@ for (const el of [$('stick'), $('stage')]) {
         $('stick').firstChild.removeAttribute('style')
       }
 }
-for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down', 'sprint']) {
+for (const a of ['attack', 'spell', 'dash', 'jump', 'dig', 'down', 'sprint', 'ascend']) {
   const el = $(a)
   el.onpointerdown = (e) => {
-    if (state !== 'play' || held[a]) return
+    if (state !== 'play' || held[a] || run.ascent) return
     e.preventDefault()
     resumeAudio()
     el.setPointerCapture(e.pointerId)
@@ -1377,6 +1419,7 @@ addEventListener('keydown', (e) => {
       'KeyF',
       'KeyQ',
       'KeyX',
+      'KeyC',
       'KeyR',
       'KeyW',
       'KeyA',
@@ -1422,6 +1465,7 @@ addEventListener('keydown', (e) => {
     pause()
     return
   }
+  if (run.ascent) return
   resumeAudio()
   pressed[k] = true
   wake()

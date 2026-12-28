@@ -1552,6 +1552,35 @@ h1 {
     0 0 16px 3px #ff971bd6,
     inset 0 0 0 3px #512217;
 }
+#controls #ascend {
+  --button: #afffee;
+  width: 1.13em;
+  height: 1.13em;
+  right: 0.34em;
+  bottom: 2.7em;
+  background: radial-gradient(ellipse at 45% 28%, #108c78, #075560 60%, #13152c 90%);
+  box-shadow: 0 0 0 2px #081929, 0 0 14px #4affc685, inset 0 0 0 3px #083c48;
+}
+#controls #ascend span {
+  font-size: max(11px, 0.21em);
+}
+#controls #ascend::before {
+  content: '';
+  position: absolute;
+  inset: -4px;
+  border: 1px solid #c2ffe5;
+  border-radius: 50%;
+  pointer-events: none;
+}
+@media (prefers-reduced-motion: no-preference) {
+  #controls #ascend::before {
+    animation: surfacePulse 1.45s ease-out 2;
+  }
+  @keyframes surfacePulse {
+    from { transform: scale(0.95); opacity: 1 }
+    to { transform: scale(1.38); opacity: 0 }
+  }
+}
 #controls #sprint {
   --tint: #137d8c;
   --button: #9cfffa;

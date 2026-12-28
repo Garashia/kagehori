@@ -1,7 +1,7 @@
-import { bombs } from './bomb.js?v=6.0.1'
-import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=6.0.1'
-import { generate, attach, BOTTOM, TOP, HALF_X, HALF_Z, resetBody } from './world.js?v=6.0.1'
-import { moveBody, ray, clear } from './motion.js?v=6.0.1'
+import { bombs } from './bomb.js?v=6.1.0'
+import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=6.1.0'
+import { generate, attach, BOTTOM, TOP, HALF_X, HALF_Z, resetBody } from './world.js?v=6.1.0'
+import { moveBody, ray, clear } from './motion.js?v=6.1.0'
 export const TAU = Math.PI * 2
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -112,6 +112,27 @@ export function create(seed) {
 export function floor(p, d, seed = Math.floor(Math.random() * 4294967296)) {
   return generate(p, d, seed)
 }
+// Ground footprints of the scenery in monuments.js. These models don't
+// participate in terrain collisions, but appearing inside one obscures play.
+const plinths = {
+  crane: [1.1, 1.1], watchtower: [2.4, 2.4], keepBack: [6.25, 3.1],
+  ruinHouse: [2.45, 2.25], obelisk: [1.2, 1.2], pylon: [0.9, 0.9],
+  cobaltDome: [2.7, 2.7], minaret: [1.6, 1.6],
+}
+function insideLandmark(r, x, z) {
+  const dx = x - r.x, dz = z - r.z
+  if (Math.abs(dx) > 48 || Math.abs(dz) > 48) return false
+  const c = Math.cos(r.turn), s = Math.sin(r.turn)
+  const u = Math.abs(c * dx - s * dz) / r.scale
+  const v = Math.abs(s * dx + c * dz) / r.scale
+  const pad = 0.85 / r.scale
+  if (r.kind === 'gate' || r.kind === 'arch') return Math.abs(u - 3.1) < 0.625 + pad && v < 0.625 + pad
+  if (r.kind === 'trapPortal') return Math.abs(u - 3.2) < 0.9 + pad && v < 0.7 + pad
+  if (r.kind === 'colonnade') return v < 0.48 + pad && Math.abs(u - 2.8 * Math.min(3, Math.round(u / 2.8))) < 0.48 + pad
+  const base = plinths[r.kind]
+  return base && u < base[0] + pad && v < base[1] + pad
+}
+
 export class Run {
   constructor(world, emit = () => {}) {
     this.w = world
@@ -355,34 +376,86 @@ export class Run {
     } else p.dig = 0.07
     return changed
   }
-  landingNear(anchor) {
+  get ascent() {
+    return this.w.ascent
+  }
+  canAscend(depth = this.depth()) {
+    return !this.ascent && this.w.p.hp > 0 && !this.w.through && depth >= 0.5
+  }
+  ascend() {
+    if (!this.canAscend()) return false
+    const { w } = this, { p } = w
+    const from = { x: p.x, y: p.y, z: p.z }
+    const to = this.landingNear(from, true)
+    if (!to) return false
+    const duration = clamp(0.52 + dist(from, to) * 0.019, 0.55, 1.25)
+    // Hold physics during the short passage. No dig strokes, pickups, or
+    // mid-rock checkpoint activations. The view uses this transient pose.
+    Object.defineProperty(w, 'ascent', { configurable: true, value: { from, to, duration, t: 0 } })
+    this.tunnelY = null
+    w.diving = w.looking = false
+    w.pitch = clamp(w.pitch, 0.12, 0.42)
+    Object.assign(p, {
+      vx: 0, vy: 0, vz: 0, walk: 0, sprint: 0, grounded: false, climbing: false,
+      jumpBuffer: 0, wallKick: 0, coyote: 0, doubleReady: true, stepLift: 0,
+      dash: 0, hit: 0, swing: 0, strike: 0, dig: 0, boring: 0, boreTime: 0, mineExit: false,
+      inv: Math.max(p.inv, 0.75),
+    })
+    this.emit('ascend', p)
+    return true
+  }
+  // Backgrounding a phone or going to the title mid-animation must never
+  // save the temporary pose inside stone. The chosen exit is already safe.
+  snapshot() {
+    const { w, ascent } = this
+    return ascent ? { ...w, p: { ...w.p, ...ascent.to, grounded: true } } : w
+  }
+  advanceAscent(dt) {
+    const { w, ascent } = this, { p } = w
+    const { from, to } = ascent
+    ascent.t = Math.min(1, ascent.t + dt / ascent.duration)
+    const t = ascent.t
+    const ease = t * t * (3 - 2 * t)
+    p.x = from.x + (to.x - from.x) * ease
+    p.z = from.z + (to.z - from.z) * ease
+    p.y = from.y + (to.y - from.y) * ease + 0.58 * Math.sin(Math.PI * t)
+    if (t < 1) return
+    Object.assign(p, to, { grounded: true })
+    delete w.ascent
+    this.emit('emerge', p)
+  }
+  landingNear(anchor, rising = false) {
     const { land, w } = this
     const hx = land.halfX ?? HALF_X
     const hz = land.halfZ ?? HALF_Z
     const bot = land.bottom ?? BOTTOM
     const top = land.top ?? TOP
     // Start beside a waystone so its raised plinth never hides the ninja.
-    const side = w.gate ? Math.atan2(w.gate.x - anchor.x, anchor.z - w.gate.z) : 0
+    const side = rising ? Math.PI / 2 - w.p.ang : w.gate ? Math.atan2(w.gate.x - anchor.x, anchor.z - w.gate.z) : 0
     const support = (x, z) => {
       const h = land.macroInfo?.(x, z).h ?? land.surface(x, z, top - 0.1)
-      if (h < bot + 16 || !land.get(x, h - 0.35, z)) return -Infinity
+      if (h < bot + (rising ? 1 : 16) || !land.get(x, h - 0.35, z)) return -Infinity
+      if (rising) return land.get(x, h - 0.02, z) ? h : -Infinity
       return land.surface(x, z, h + 0.2)
     }
-    for (let ring = 0; ring <= 32; ring += 2) {
-      const count = 1 + ring * 4
+    // The rim must support the whole body, including on diagonal slopes.
+    const offsets = [[0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]
+    if (rising) offsets.push([0.55, 0.55], [0.55, -0.55], [-0.55, 0.55], [-0.55, -0.55])
+    const tolerance = rising ? 0.65 : 0.35
+    // Probe straight overhead first. For an open shaft, search the intact
+    // rim with a forward preference, independent of the camera's yaw.
+    for (let ring = 0; ring <= (rising ? 64 : 32); ring += rising && ring < 8 ? 1 : 2) {
+      const count = Math.min(1 + ring * 4, rising ? 80 : 129)
       for (let i = 0; i < count; i++) {
         const a = side + (i * TAU) / count
         const x = clamp(anchor.x + ring * Math.cos(a), -hx + 10, hx - 10)
         const z = clamp(anchor.z + ring * Math.sin(a), -hz + 10, hz - 10)
         if (land.checkpoints?.some((cp) => Math.hypot(cp.x - x, cp.z - z) < 3)) continue
+        if (rising && land.geysers?.some((g) => Math.hypot(g.x - x, g.z - z) < 5.6)) continue
+        if (rising && land.ruins?.some((r) => insideLandmark(r, x, z))) continue
         const y = support(x, z)
-        if (!Number.isFinite(y)) continue
-        if (
-          Math.abs(support(x + 0.8, z) - y) <= 0.35 &&
-          Math.abs(support(x - 0.8, z) - y) <= 0.35 &&
-          Math.abs(support(x, z + 0.8) - y) <= 0.35 &&
-          Math.abs(support(x, z - 0.8) - y) <= 0.35
-        )
+        if (!Number.isFinite(y) || (rising && y < anchor.y + 0.1)) continue
+        if (offsets.every(([dx, dz]) => Math.abs(support(x + dx, z + dz) - y) <= tolerance))
           return { x, y, z }
       }
     }
@@ -400,6 +473,7 @@ export class Run {
       if (!best) return false
     }
     this.tunnelY = null
+    delete this.w.ascent
     const aimYaw = gate ? Math.atan2(gate.x - best.x, best.z - gate.z) : 0
     resetBody(p, best, Math.PI - aimYaw)
     Object.assign(this.w, { yaw: aimYaw, pitch: 0.22, through: false, diving: false })
@@ -677,6 +751,7 @@ export class Run {
       { p, enemies, drops, shots } = w,
       s = this.s
     w.time += dt
+    if (this.ascent || (input.ascend && this.ascend())) return this.advanceAscent(dt)
     p.strike = Math.max(0, (p.strike || 0) - dt)
     // Combat wins when two thumbs or keys overlap. Only an explicit throw
     // or a deliberate mining action may ever edit the density field.

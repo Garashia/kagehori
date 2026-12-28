@@ -1,6 +1,6 @@
 // Only what the player can see in front of the ninja gets to pursue.
 // Camera yaw is independent of the direction of a slash, strafe or backstep.
-import { clear } from './motion.js?v=6.0.1'
+import { clear } from './motion.js?v=6.1.0'
 
 export function ahead(w, q) {
   const x = q.x - w.p.x,

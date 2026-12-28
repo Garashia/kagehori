@@ -1,15 +1,15 @@
-import { section } from './cutaway.js?v=6.0.1'
-import { flair } from './flair.js?v=6.0.1'
-import { landscape } from './land.js?v=6.0.1'
-import { garden } from './garden.js?v=6.0.1'
-import { buildMonuments } from './monuments.js?v=6.0.1'
-import { buildVista } from './vista.js?v=6.0.1'
-import { ray } from './motion.js?v=6.0.1'
-import { sky, horizon } from './sky.js?v=6.0.1'
-import { SoftwareView } from './software.js?v=6.0.1'
+import { section } from './cutaway.js?v=6.1.0'
+import { flair } from './flair.js?v=6.1.0'
+import { landscape } from './land.js?v=6.1.0'
+import { garden } from './garden.js?v=6.1.0'
+import { buildMonuments } from './monuments.js?v=6.1.0'
+import { buildVista } from './vista.js?v=6.1.0'
+import { ray } from './motion.js?v=6.1.0'
+import { sky, horizon } from './sky.js?v=6.1.0'
+import { SoftwareView } from './software.js?v=6.1.0'
 import * as T from 'three'
-import { actor, powderBomb } from './actors.js?v=6.0.1'
-import { zone, dist, TAU, clamp } from './core.js?v=6.0.1'
+import { actor, powderBomb } from './actors.js?v=6.1.0'
+import { zone, dist, TAU, clamp } from './core.js?v=6.1.0'
 
 const C = (c) => new T.Color(c),
   rand = Math.random
@@ -138,6 +138,64 @@ function glow(root, color, x, y, z, size, o = 0.55) {
   a.position.set(x, y, z)
   root.add(a)
   return a
+}
+// A single, reusable mesh of tapered ribbons. All movement is local to the
+// ninja, so the wind follows even a rapid climb under a sloping surface.
+function risingWind(hero) {
+  const group = new T.Group()
+  hero.add(group)
+  const positions = [], colors = [], indices = []
+  for (let j = 0; j < 4; j++) {
+    const thin = j % 2
+    const tint = C(thin ? 0xffbd34 : 0x19ffce)
+    for (let i = 0; i <= 32; i++) {
+      const k = i / 32, a = k * 5 + j * TAU / 4
+      const r = 0.32 + k * 0.49 + 0.32 * Math.sin(k * Math.PI) + thin * 0.14
+      const y = -2.2 + k * (thin ? 3.56 : 4.12)
+      const width = (thin ? 0.046 : 0.102) * Math.sin(k * Math.PI)
+      const n = positions.length / 3
+      for (const side of [-1, 1]) {
+        positions.push(r * Math.sin(a), y + width * side, r * Math.cos(a))
+        const white = side === 1 ? 0.56 * k : 0
+        colors.push(tint.r + white, tint.g + white, tint.b + white)
+      }
+      if (i) indices.push(n - 2, n - 1, n, n, n - 1, n + 1)
+    }
+  }
+  const geo = new T.BufferGeometry()
+  geo.setAttribute('position', new T.Float32BufferAttribute(positions, 3))
+  geo.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+  geo.setIndex(indices)
+  const ribbons = mesh(group, geo, new T.MeshBasicMaterial({
+    transparent: true, vertexColors: true, side: T.DoubleSide, depthWrite: false,
+  }))
+  ribbons.userData.dispose = true
+  const light = glow(group, 0x30ffd5, 0, 0.09, 0, 3.2)
+  const waves = [ring(group, 1, 0x79ffe9), ring(group, 1, 0xffda74)]
+  const sparks = Array.from({ length: 8 }, (_, i) =>
+    mesh(group, geos.gem, mat(i % 3 ? 0x8bffef : 0xffdb71, false)),
+  )
+  return (ascent) => {
+    group.visible = !!ascent
+    if (!ascent) return
+    const t = ascent.t, power = Math.min(1, 0.3 + 7 * t, 0.45 + 4 * (1 - t))
+    ribbons.rotation.y = -t * TAU * 2
+    ribbons.material.opacity = 0.79 * power
+    light.material.opacity = 0.93 * power
+    for (let i = 0; i < sparks.length; i++) {
+      const a = 2.4 * i + t * 1.2
+      const k = (t * (2 + (i % 3) * 0.33) + i * 0.618) % 1
+      const size = Math.sin(k * Math.PI) * power
+      sparks[i].position.set(1.35 * Math.sin(a), 3.9 - 6.8 * k, 1.35 * Math.cos(a))
+      sparks[i].scale.set(0.025 * size, 0.26 * size, 0.025 * size)
+    }
+    for (let j = 0; j < waves.length; j++) {
+      const phase = (t * 2 + 0.5 * j) % 1
+      waves[j].position.y = 0.24 - phase * 2.35
+      waves[j].scale.setScalar(0.5 + 0.94 * phase)
+      waves[j].material.opacity = power * Math.sin(phase * Math.PI)
+    }
+  }
 }
 function litBomb(parent) {
   const shell = powderBomb(parent)
@@ -670,6 +728,18 @@ export class View {
       this.shake = Math.max(this.shake, 0.048 * energy)
     }
     if (name === 'jump') burst(4, 0xffedb1, 0.55)
+    if (name === 'emerge') {
+      burst(10, 0x5bffdb, 0.78)
+      burst(6, 0xffdd79, 0.64)
+      for (const j of [0, 1]) {
+        const wave = ring(this.scene, 1, j ? 0xffdf82 : 0x56ffdb, 1, j ? 0.034 : 0.065)
+        add(wave, 0.42 + 0.14 * j, (o, t, k) => {
+          o.position.y = y + 0.12 + 0.44 * j * k
+          o.scale.setScalar(0.55 + 1.86 * (1 - (1 - k) ** 3))
+          o.material.opacity = 1 - k
+        })
+      }
+    }
     if (name === 'land') {
       burst(12, 0xe7ae72, 0.8)
       this.shake = 0.12
@@ -726,7 +796,7 @@ export class View {
     }
   }
   draw(dt) {
-    const { p, gate, enemies, drops, shots, time, open, bombs = [] } = this.w
+    const { p, gate, enemies, drops, shots, time, open, bombs = [], ascent } = this.w
     const live = new Set([p, ...enemies, ...drops, ...shots, ...bombs])
     this.flash.intensity *= Math.exp(-dt * 8.8)
     if (this.flash.intensity < 0.01) this.flash.intensity = 0
@@ -762,11 +832,23 @@ export class View {
             : q.wind > 0
               ? 1 - q.wind / q.duration
               : 0,
-          q.grounded ? 0 : q.vy > 0 ? 1 : -1,
+          hero && ascent ? 1 : q.grounded ? 0 : q.vy > 0 ? 1 : -1,
           hero && p.boring > 0 ? p.borePitch : undefined,
           hero && this.aimBomb,
           hero ? Math.sin((this.toss / 0.31) * Math.PI) : 0,
         )
+        if (hero) {
+          if (ascent) g.wind ??= risingWind(g)
+          g.wind?.(ascent)
+          if (ascent) {
+            a.visible = true
+            a.rotation.z = 0
+            g.marker.visible = g.blob.visible = false
+            if (g.held) g.held.visible = false
+            for (const shard of g.shards) shard.visible = false
+            continue
+          }
+        }
         const ground = this.w.land.surface(q.x, q.z, q.y + 0.13)
         const t = this.w.land
         const gx = t.sample(q.x - 0.09, ground, q.z) - t.sample(q.x + 0.09, ground, q.z)
@@ -860,18 +942,18 @@ export class View {
     this.terrain.update(p.x, p.y, p.z)
     if (land.get(p.x, p.y + 2, p.z)) this.lamp.position.y = p.y + 1.1
     this.shake *= Math.exp(-dt * 15)
-    if (this.shake < 0.00005) this.shake = 0
+    if (ascent || this.shake < 0.00005) this.shake = 0
     const a = w.yaw
     this.diveTime = w.diving ? 0.24 : Math.max(0, this.diveTime - dt)
-    if (w.looking) this.diveTime = 0
+    if (ascent || w.looking) this.diveTime = 0
     const diving = this.diveTime > 0
     const rise = !p.grounded && p.vy > 1 && w.pitch > 0.15 && !w.looking ? 0.14 : 0
-    const target = diving ? 1.02 : p.vy < -14 && !w.looking ? 0.97 : w.pitch + rise
+    const target = ascent ? 0.18 : diving ? 1.02 : p.vy < -14 && !w.looking ? 0.97 : w.pitch + rise
     this.pitchSmooth += (target - this.pitchSmooth) * (1 - Math.exp(-dt * (w.looking ? 24 : 9)))
     this.shoulder += ((this.aimBomb ? 1 : 0) - this.shoulder) * (1 - Math.exp(-dt * 17))
     if (this.title || !dt || this.shoulder < 0.001) this.shoulder = 0
     let closeFight = 0
-    if (!this.title && !diving && !p.boring && !this.aimBomb && !w.looking) {
+    if (!this.title && !ascent && !diving && !p.boring && !this.aimBomb && !w.looking) {
       for (const e of enemies)
         if (e.front && e.hp > 0 && !e.flight) {
           const d = dist(e, p)
@@ -891,14 +973,14 @@ export class View {
     const shoulder = this.shoulder,
       angle = 0.325 * shoulder
     const b = clamp(
-      (dt ? this.pitchSmooth : w.pitch) + 0.34 * shoulder + 0.72 * this.duel * (1 - shoulder),
+      (dt || ascent ? this.pitchSmooth : w.pitch) + 0.34 * shoulder + 0.72 * this.duel * (1 - shoulder),
       -1.45,
       1.48,
     )
     const ux = -Math.sin(a) * Math.cos(b) * Math.cos(angle) + Math.cos(a) * Math.sin(angle),
       uy = Math.sin(b) * Math.cos(angle),
       uz = Math.cos(a) * Math.cos(b) * Math.cos(angle) + Math.sin(a) * Math.sin(angle)
-    this.focusY = dt ? p.y + clamp((this.focusY - p.y) * Math.exp(-dt * 19), -0.35, 0.35) : p.y
+    this.focusY = dt && !ascent ? p.y + clamp((this.focusY - p.y) * Math.exp(-dt * 19), -0.35, 0.35) : p.y
     const x = p.x,
       y = this.focusY + (this.title ? 4.8 : 1.02),
       z = p.z
@@ -928,7 +1010,9 @@ export class View {
     this.close = !!hit
     this.dark = underground ? clamp((surfH - 2.0 - p.y) / 8, 0.3, 1) : 0
     this.flow(dt, p, underground)
-    this.lens.value = hit || roof ? d - 0.58 : 0
+    // Move the section behind the whole silhouette while travelling through
+    // solid rock. Leave the actual terrain and its collision field intact.
+    this.lens.value = ascent && (hit || roof || p.y < surfH - 0.05) ? d + 1.32 : hit || roof ? d - 0.58 : 0
     this.scene.userData.cutDepth = this.lens.value
     this.section(this.camera, this.lens.value, changed, p)
     this.cameraDistance = d
