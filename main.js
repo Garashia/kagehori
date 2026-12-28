@@ -1,6 +1,6 @@
-import { inFrame, guides } from './signals.js?v=6'
-import { direct } from './encounter.js?v=6'
-import { View } from './scene.js?v=6'
+import { inFrame, guides } from './signals.js?v=6.0.1'
+import { direct } from './encounter.js?v=6.0.1'
+import { View } from './scene.js?v=6.0.1'
 import {
   Run,
   create,
@@ -21,9 +21,9 @@ import {
   clamp,
   dist,
   TAU,
-} from './core.js?v=6'
-import { icon } from './icons.js?v=6'
-import { audio } from './audio.js?v=6'
+} from './core.js?v=6.0.1'
+import { icon } from './icons.js?v=6.0.1'
+import { audio } from './audio.js?v=6.0.1'
 const $ = (id) => document.getElementById(id),
   ui = (id, html) => {
     if ($(id).textContent !== String(html)) $(id).textContent = html
@@ -106,7 +106,7 @@ function titleInfo() {
   $('titleReset').hidden = !saved
   $('start').querySelector('span').textContent = saved ? '続きから' : 'いざ、出陣'
   $('record').textContent = saved
-    ? '第 ' + saved.d + ' 島　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
+    ? '第 ' + saved.d + ' 域　／　Lv. ' + saved.p.level + '　／　討伐 ' + saved.p.kills + ' 体'
     : storageOK
       ? ''
       : 'この環境では進行を保存できません'
@@ -179,8 +179,8 @@ function event(type, q, v, i) {
   view.effect(type, q, v, i)
   audio(
     type === 'dig'
-      ? ['dirt', 'dirt', 'gem', 'gem', 'burst', 'rock', 'dirt', 'dirt', 'rock', 'crack', 'rock'][v] || 'dig'
-      : { take: 'coin', blast: 'burst', smash: 'rock', jump: 'sail', land: 'dirt', return: 'gate' }[type] ||
+      ? ['dirt', 'dirt', 'gem', 'gem', 'burst', 'rock', 'dirt', 'dirt', 'rock', 'crack', 'rock', 'crack', 'rock'][v] || 'dig'
+      : { take: 'coin', blast: 'burst', smash: 'rock', jump: 'sail', land: 'dirt', return: 'gate', waystone: 'gate' }[type] ||
           type,
   )
   const pop = (txt, color, scale = 1) =>
@@ -195,7 +195,8 @@ function event(type, q, v, i) {
   }
   if (type === 'take' && q.kind === 'jade') pop('勾玉 +1', '#ffdc61')
   if (type === 'return') toast('地表に帰還', '#9bffdc', 1300)
-  if (type === 'gate') toast('封印解除　鳥居へ戻れ', '#6ffff0', 3400)
+  if (type === 'waystone') toast('篝火を解放　' + (q.name || ''), '#ffe58f', 2500)
+  if (type === 'gate') toast('封印解除　光る鳥居を目指せ', '#6ffff0', 3400)
 }
 function clearInput() {
   input = { x: 0, z: 0 }
@@ -233,7 +234,7 @@ function setWorld(w) {
   direct(run, 0)
   hint(
     w.open
-      ? '遠方の光る鳥居を目指せ（地図から転移可）'
+      ? '光る鳥居を目指せ（地図から解放済みの篝火へ転移可）'
       : w.boss
         ? '最奥の神域で待つ獄門将軍を倒せ'
         : w.d === 1
@@ -369,11 +370,11 @@ function help() {
     ],
     [
       'pick',
-      '<strong>地形をタップ</strong>または<strong>「土遁」（F）長押し</strong>でどこでも穴を掘れる。鉱脈から小判・回復結晶・爆発結晶が出る。',
+      '<strong>地形をタップ</strong>して穴を開ける。<strong>「土遁」（F）</strong>は左スティックの方向へ水平掘り。縦穴は「真下」（Q）。地下の深さはその場所の地表から測る。硬岩は同じ所を3回掘るか、爆弾で崩そう。',
     ],
     [
       'jump',
-      '<strong>二段跳び・壁登り・壁蹴り</strong>で断崖を越えられる。谷へ落ちた場合は最寄りの篝火へ帰還する。',
+      '<strong>二段跳び・壁登り・壁蹴り</strong>で断崖を越えられる。「地表へ戻る」で帰還地点の近くにある安全な足場へ戻れる。',
     ],
     [
       'slash',
@@ -405,7 +406,7 @@ function pause() {
     '一時停止',
     '<p>第 ' +
       w.d +
-      ' 島　・　討伐 ' +
+      ' 域　・　討伐 ' +
       p.kills +
       ' 体　・　掘削 ' +
       Math.round(p.dug) +
@@ -447,7 +448,7 @@ function resetPrompt() {
     'データを初期化',
     '<p>第 ' +
       saveData.d +
-      ' 島　／　Lv. ' +
+      ' 域　／　Lv. ' +
       saveData.p.level +
       '　／　' +
       saveData.p.gold +
@@ -494,9 +495,9 @@ function dead() {
     '力尽きた',
     '<p>第 ' +
       d +
-      ' 島　／　討伐 ' +
+      ' 域　／　討伐 ' +
       p.kills +
-      ' 体</p><p>装備、レベル、小判を持ったまま、新しい地形の同じ島に挑めます。</p><div class="stack">' +
+      ' 体</p><p>装備、レベル、小判を持ったまま、新しい地形の同じ領域に挑めます。</p><div class="stack">' +
       button('again', 'もう一度挑む', true) +
       button('home', 'タイトルへ') +
       '</div>',
@@ -514,15 +515,15 @@ function descend() {
   audio('gate')
   modal(
     'descend',
-    run.w.through ? '島の底を掘り抜いた！' : '第 ' + d + ' 島 突破',
+    '第 ' + d + ' 域 突破',
     '<p>次は <strong>' +
       zones[zone(d + 1)] +
       '</strong>　第 ' +
       (d + 1) +
-      ' 島</p><p>体力を28%回復して' +
-      ((d + 1) % 3 === 0 ? '将軍との決戦へ。' : '次の島へ。') +
+      ' 域</p><p>体力を28%回復して' +
+      ((d + 1) % 3 === 0 ? '将軍との決戦へ。' : '次の領域へ。') +
       '</p><div class="stack">' +
-      button('nextIsland', '次の島へ', true) +
+      button('nextIsland', '次の領域へ', true) +
       button('stay', '地表に戻って探索') +
       '</div>',
     false,
@@ -652,7 +653,7 @@ function inventory(selected) {
     slots[selected.slot] +
     ' / 第' +
     selected.depth +
-    '島</small><p>' +
+    '域</small><p>' +
     attr[selected.slot] +
     ' +' +
     value(selected) +
@@ -782,7 +783,7 @@ function mapWindow() {
     'map',
     '第 ' + run.w.d + ' 域　' + zones[zone(run.w.d)] + (sizeLabel ? ' <small style="white-space:nowrap;font-size:0.7em;opacity:0.85">(' + sizeLabel + ')</small>' : ''),
     '<canvas id="chart" width="680" height="440" style="max-width:100%;height:auto;border-radius:10px;border:1px solid #d4b47c55"></canvas>' +
-      '<p style="font-size:13px"><strong>◆ 勾玉</strong>　<span style="color:#4dffde">門 鳥居</span>　<span style="color:#ffe27a">★ 解放済篝火</span>　<span style="color:#fff">▲ 自分</span></p>' +
+      '<p style="font-size:13px"><strong>◆ 勾玉</strong>　<span style="color:#4dffde">門 鳥居</span>　<span style="color:#73ffea">● 解放済篝火</span>　<span style="color:#fff">▲ 自分</span></p>' +
       (cpBtns ? '<div class="row" style="flex-wrap:wrap;gap:6px">' + cpBtns + '</div>' : '') +
       '<div class="row">' + button('mapBack', '閉じる', true) + '</div>',
   )
@@ -791,8 +792,10 @@ function mapWindow() {
     btn.onclick = () => {
       const idx = +btn.dataset.warp
       if (run.warp(idx)) {
-        audio('return')
         play()
+      } else {
+        btn.textContent = '転移できる足場がありません'
+        btn.disabled = true
       }
     }
   })
@@ -888,7 +891,7 @@ function drawMap(canvas) {
     ctx.fillRect(gx - 6, gy - 2, 4, 10); ctx.fillRect(gx + 2, gy - 2, 4, 10)
     // Player
     const px = toX(p.x), py = toY(p.z)
-    ctx.save(); ctx.translate(px, py); ctx.rotate(p.ang + Math.PI)
+    ctx.save(); ctx.translate(px, py); ctx.rotate(Math.PI - p.ang)
     ctx.fillStyle = '#fff'; ctx.strokeStyle = '#091322'; ctx.lineWidth = 2
     ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(7, 7); ctx.lineTo(0, 3); ctx.lineTo(-7, 7); ctx.closePath()
     ctx.stroke(); ctx.fill(); ctx.restore()
@@ -902,12 +905,12 @@ function drawMap(canvas) {
   }
   ctx.restore()
 }
-function labels(dt) {
+function labels(dt, depth) {
   const { p, enemies, open, gate, drops, boss } = run.w,
     w = innerWidth,
     h = innerHeight
   tip.clearRect(0, 0, w, h)
-  if (p.y < 1.5 || view.close) {
+  if (depth > 1.5 || view.close) {
     const shade = tip.createRadialGradient(w * 0.5, h * 0.52, h * 0.23, w * 0.5, h * 0.5, h * 0.81)
     shade.addColorStop(0, 'rgba(12,13,49,0)')
     shade.addColorStop(1, 'rgba(12,13,49,.48)')
@@ -1099,7 +1102,8 @@ function updateHUD(dt) {
     )
     ui('volume', Math.round(p.dug) + ' m³')
   }
-  ui('altitude', (p.y >= 0 ? '標高 ' : '地下 ') + Math.round(Math.abs(p.y)) + ' m')
+  const depth = run.depth()
+  ui('altitude', (depth >= 0.5 ? '地下 ' + Math.round(depth) : '標高 ' + Math.round(p.y)) + ' m')
   $('hp').style.width = (100 * p.hp) / s.hp + '%'
   $('ki').style.width = p.ki + '%'
   $('xp').style.width = (100 * p.xp) / nextXP(p) + '%'
@@ -1108,7 +1112,7 @@ function updateHUD(dt) {
   if ($('quest').dataset.key !== jade + ':' + open) {
     $('quest').dataset.key = jade + ':' + open
     $('goal').innerHTML = open
-      ? icon('gate') + '光る鳥居へ戻れ'
+      ? icon('gate') + '光る鳥居を目指せ'
       : b
         ? '獄門将軍を倒せ'
         : icon('jade') + '勾玉を集める　' + jade + ' / 3'
@@ -1127,7 +1131,7 @@ function updateHUD(dt) {
     drawMap($('map').firstChild)
     mapTimer = 0.23
   }
-  labels(dt)
+  labels(dt, depth)
 }
 function uiBomb(preview) {
   const el = $('bomb').querySelector('span'),

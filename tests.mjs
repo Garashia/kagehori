@@ -802,14 +802,85 @@ test('Gale-Run sprint rockets across highways, Waystone shrines unlock and fast-
   Object.assign(p, { x: cp1.x, y: cp1.y, z: cp1.z })
   r.step(dt, still)
   assert.ok(r.w.lit.includes(1))
-  // Warp back to spawn checkpoint 0 and confirm coordinates match!
+  // Arrive next to the checkpoint, clear of the stone plinth and within its activation radius.
   assert.ok(r.warp(0))
-  assert.ok(Math.hypot(p.x - r.land.checkpoints[0].x, p.z - r.land.checkpoints[0].z) < 2)
+  const cp0 = r.land.checkpoints[0]
+  const distance = Math.hypot(p.x - cp0.x, p.z - cp0.z)
+  assert.ok(distance >= 3 && distance < 16)
   // Step onto a wind geyser and confirm upward launch
   const gy = r.land.geysers[0]
   Object.assign(p, { x: gy.x, y: gy.y, z: gy.z, vy: 0 })
   r.step(dt, still)
   assert.ok(p.vy > 30, `Expected geyser launch, vy=${p.vy}`)
+})
+
+test('lighting a waystone only announces fast travel, and never reports the goal unlocked', () => {
+  const r = load(create(42))
+  const events = []
+  r.emit = (type, q) => events.push([type, q])
+  const cp = r.land.checkpoints[1]
+  assert.equal(r.warp(1), false)
+  resetBody(r.w.p, cp)
+  r.step(dt, still)
+  r.step(dt, still)
+  assert.equal(r.w.open, false)
+  assert.deepEqual(events, [['waystone', cp]])
+  r.open()
+  assert.deepEqual(events.at(-1), ['gate', r.w.gate])
+})
+
+test('warp and recall avoid the waystone base and excavated ground, even after reloading', () => {
+  const r = load(create(42))
+  const cp = r.land.checkpoints[1]
+  r.w.lit.push(1)
+  const pit = xyz(cp.x, cp.y - 1, cp.z)
+  assert.ok(r.breakRock(pit, pit, 5, 3))
+  r.tunnelY = 100
+  assert.ok(r.warp(1))
+  assert.equal(r.tunnelY, null)
+  const restored = load(snapshot(r.w))
+  restored.surface()
+  for (const run of [r, restored]) {
+    const { p } = run.w
+    const distance = Math.hypot(p.x - cp.x, p.z - cp.z)
+    assert.ok(distance > 5 && distance < 16)
+    for (const [dx, dz] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) {
+      const x = p.x + dx, z = p.z + dz
+      const y = run.land.surface(x, z)
+      assert.ok(y >= run.land.macroInfo(x, z).h - 0.35)
+      near(y, p.y, 0.35)
+    }
+    const y = p.y
+    for (let i = 0; i < 30; i++) run.step(dt, still)
+    near(p.y, y)
+    assert.ok(p.grounded)
+  }
+})
+
+test('a wind geyser does not launch the ninja against a tunnel ceiling beneath the vent', () => {
+  const r = load(create(42))
+  const gy = r.land.geysers[0]
+  const chamber = xyz(gy.x, gy.y - 8, gy.z)
+  assert.ok(r.breakRock(chamber, chamber, 3.25, 3))
+  resetBody(r.w.p, chamber)
+  for (let i = 0; i < 10; i++) r.step(dt, still)
+  assert.ok(r.w.p.vy < 0 && r.w.p.y < chamber.y)
+})
+
+test('blast, vein chain and drill all carve below -35 m in low terrain without piercing bedrock', () => {
+  const r = load(world(4, 42))
+  const q = xyz(-1200, -41, 139)
+  assert.equal(r.land.materialAt(q.x, q.y, q.z), 4)
+  assert.ok(r.breakRock(q, q, 3.25, 3))
+  assert.ok(!r.land.get(q.x, q.y, q.z))
+  assert.ok(r.w.strokes.length >= 2)
+  resetBody(r.w.p, xyz(q.x, q.y, 150))
+  r.w.p.equip[0].mods = [10]
+  r.refresh()
+  assert.ok(r.drill('down'))
+  assert.ok(!r.land.get(q.x, q.y - 1, 150))
+  for (const stroke of r.w.strokes) assert.equal(stroke[8], r.land.bottom - 5)
+  assert.ok(r.land.get(q.x, q.y - 14, q.z))
 })
 
 test('mixed controls and frame rates preserve game state bounds', (t) => {
@@ -977,4 +1048,28 @@ test('the general can land a telegraphed smash without breaking the floor', () =
   assert.equal(boss.wind, 0)
   assert.equal(r.w.strokes.length, 0)
   assert.deepEqual(r.land.field, before)
+})
+
+test('depth uses the local surface even on a high plateau or below sea level', () => {
+  const r = load(world(3,42)), {p} = r.w
+  assert.ok(p.y>100)
+  near(r.depth(), 0)
+  p.y -= 7
+  near(r.depth(), 7)
+  const valley = load(world(2,42))
+  const x = 1380, z = 1940, y = valley.land.surface(x,z)
+  assert.ok(y < 0)
+  Object.assign(valley.w.p, {x,y,z})
+  near(valley.depth(), 0)
+})
+
+test('a slash never traces visibility to enemies across the realm', () => {
+  const r = load(world(1,42))
+  const {p} = r.w
+  r.w.enemies=[enemy(p.x+1200,p.y,p.z)]
+  let samples=0
+  const sample=r.land.sample
+  r.land.sample=(...args)=>{ samples++; return sample(...args) }
+  r.slash()
+  assert.equal(samples,0)
 })

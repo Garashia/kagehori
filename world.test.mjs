@@ -48,6 +48,61 @@ test('digging straight down hits unbreakable bedrock and cannot skip a stage', (
   assert.ok(t.get(sx, bedrockY, sz))
 })
 
+test('the collision field and shaft floor meet at the depth limit and at the world floor', () => {
+  for (const [d, x, z] of [[1, -2250, 320], [2, 1380, 1940]]) {
+    const strokes = []
+    const land = makeLand(42, d, strokes)
+    const info = land.macroInfo(x, z)
+    const base = Math.max(info.h - BEDROCK_DEPTH, land.bottom + 14)
+    assert.ok(land.cut({ x, y: info.h, z }, { x, y: base - 2, z }, 1.6, 3))
+    near(land.surface(x, z), base)
+    near(land.sample(x, base + 0.01, z), -0.01)
+    near(land.sample(x, base - 0.01, z, info), 0.01)
+    assert.ok(land.get(x, base - 0.01, z))
+    assert.equal(land.materialAt(x, base - 0.01, z), 11)
+    const again = land.cut({ x, y: info.h, z }, { x, y: base - 2, z }, 1.6, 3)
+    assert.ok(again.bedrock > 0 && again.volume === 0)
+    assert.equal(strokes.length, 1)
+  }
+})
+
+test('slate cracks twice, then opens only where all three ordinary strokes overlap, including after reload', () => {
+  const strokes = []
+  const land = makeLand(42, 1, strokes)
+  const a = { x: -2301.21, y: 22.17, z: 307.24 }
+  const { x, y, z } = a
+  assert.equal(land.materialAt(x, y, z), 9)
+  for (let hit = 1; hit <= 2; hit++) {
+    const mark = land.cut(a, a, 1.34)
+    assert.ok(mark.crack > 0)
+    assert.equal(mark.volume, 0)
+    assert.equal(land.freshAt(x, y, z), hit)
+    assert.ok(land.get(x, y, z))
+  }
+  const loaded = makeLand(42, 1, JSON.parse(JSON.stringify(strokes)))
+  assert.ok(loaded.get(x, y, z))
+  assert.equal(loaded.freshAt(x, y, z), 2)
+  const shifted = { ...a, x: x + 0.8 }
+  const third = loaded.cut(shifted, shifted, 1.34)
+  assert.ok(third.counts[9] > 0 && third.volume > 0)
+  assert.equal(loaded.freshAt(x, y, z), 3)
+  near(loaded.sample(x, y, z), -0.54)
+  assert.ok(loaded.get(x - 0.65, y, z))
+  assert.equal(loaded.freshAt(x - 0.65, y, z), 2)
+})
+
+test('strong cuts break slate immediately and old nine-field saves keep their openings', () => {
+  const x = -2301.21, y = 22.17, z = 307.24
+  const land = makeLand(42, 1)
+  assert.equal(land.materialAt(x, y, z), 9)
+  const strong = land.cut({ x, y, z }, { x, y, z }, 1.34, 3)
+  assert.ok(strong.counts[9] > 0 && strong.crack === 0)
+  assert.ok(!land.get(x, y, z))
+  const old = makeLand(42, 1, [[x, y, z, x, y, z, 1.34, 1, -85]])
+  assert.ok(!old.get(x, y, z))
+  assert.equal(old.freshAt(x, y, z), 3)
+})
+
 test('subcell cuts carve exact spherical depressions without grid snapping', () => {
   const t = makeLand(1, 1, [])
   const x = t.spawn.x + 8, z = t.spawn.z + 8, y = t.surface(x, z)

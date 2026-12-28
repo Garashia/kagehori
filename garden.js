@@ -535,7 +535,7 @@ export function garden(world) {
   group.userData.updateStream = (px, pz) => {
     if (!land?.macroInfo) return
     const cx = Math.floor(px / CELL), cz = Math.floor(pz / CELL)
-    if (cx === lastCx && cz === lastCz) return
+    if (cx === lastCx && cz === lastCz && !land.dirty.size) return
     lastCx = cx; lastCz = cz
     const rad = 5 // 352m × 352m active flora ring around the ninja!
     const keep = new Set()
@@ -573,6 +573,12 @@ export function garden(world) {
         cells.delete(k)
       }
     }
+    // A crater can remove a prop's support without crossing a streaming cell.
+    if (world.strokes.length) group.traverse((node) => {
+      if (!node.isMesh) return
+      const {x, y, z} = node.position
+      node.visible = land.get(x, y - 0.05, z)
+    })
   }
   return group
 }

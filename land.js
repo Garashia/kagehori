@@ -1,24 +1,8 @@
 import * as T from 'three'
-import { CHUNK_SPAN, CHUNK_N, CHUNK_STEP } from './world.js?v=6'
+import { CHUNK_SPAN, CHUNK_N, CHUNK_STEP } from './world.js?v=6.0.1'
 
-// Hybrid 4km×6km / 6km×4km landscape renderer:
-// 1. Four snapped concentric clipmap rings covering 9.7 km × 9.7 km at ~40k triangles total.
-// 2. Sparse 16³ Dual-Contouring chunks instantiated *only* where the player carves tunnels or craters!
-const S = CHUNK_N + 1,
-  SS = S * S,
-  W = CHUNK_N,
-  H = W + 1,
-  HH = H * H
-const offset = [0, 1, S, S + 1, SS, SS + 1, SS + S, SS + S + 1]
-const crossings = Array.from({ length: 256 }, (_, mask) => {
-  const list = []
-  for (let axis = 1; axis <= 4; axis *= 2)
-    for (let i = 0; i < 8; i++) {
-      if (i & axis) continue
-      if (((mask >> i) ^ (mask >> (i + axis))) & 1) list.push(i, i + axis)
-    }
-  return list
-})
+// Distant clipmap rings and local density meshes share the same terrain material.
+const nearStep = 1.5
 const clamp = (t) => Math.max(0, Math.min(1, t))
 const ramp = (t) => (t = clamp(t)) * t * (3 - 2 * t)
 const colors = (...values) => values.map((c) => new T.Color(c))
@@ -26,13 +10,57 @@ const colors = (...values) => values.map((c) => new T.Color(c))
 // [earth, loam, grass/turf, moss, quarryStone, caveStone, flagstone, masonry, masonryMortar, trim]
 const biomes = [
   // 0: 緋雲の採石郷 (Amber Quarry: apricot-terracotta rock, turquoise-mint turf, teal-slate masonry, ivory paths)
-  colors(0xdf7d46, 0xa84333, 0x3ed6ae, 0x1c8f7e, 0xd4764c, 0x22364d, 0xf8e4b8, 0x346978, 0x162f40, 0xffd08c),
+  colors(
+    0xdf7d46,
+    0xa84333,
+    0x3ed6ae,
+    0x1c8f7e,
+    0xd4764c,
+    0x22364d,
+    0xf8e4b8,
+    0x346978,
+    0x162f40,
+    0xffd08c,
+  ),
   // 1: 翠玉の空中城郭 (Jade Sky-Citadel: celadon-malachite ishigaki, crimson/rose moss, pale alabaster stone)
-  colors(0x4f8c7a, 0x244f52, 0xe83b64, 0x991e4a, 0x387872, 0x192544, 0xe5e9dc, 0x2b6e66, 0x133036, 0xebd07f),
+  colors(
+    0x4f8c7a,
+    0x244f52,
+    0xe83b64,
+    0x991e4a,
+    0x387872,
+    0x192544,
+    0xe5e9dc,
+    0x2b6e66,
+    0x133036,
+    0xebd07f,
+  ),
   // 2: 紫晶の星環遺跡 (Amethyst Astral Ruins: plum-violet monoliths, electric cyan turf, rose-gold & obsidian)
-  colors(0x7c459e, 0x3f2061, 0x4bf0f5, 0x8952e8, 0x5c367d, 0x160f33, 0xf4d8b5, 0x47286b, 0x1d1138, 0xf092be),
+  colors(
+    0x7c459e,
+    0x3f2061,
+    0x4bf0f5,
+    0x8952e8,
+    0x5c367d,
+    0x160f33,
+    0xf4d8b5,
+    0x47286b,
+    0x1d1138,
+    0xf092be,
+  ),
   // 3: 白磁の群青宮 (Porcelain Cobalt Palace: gleaming ivory terraces, vivid cobalt-blue walls, saffron & coral)
-  colors(0xe6d4be, 0xbd9c7e, 0x26d1bd, 0x159ca3, 0xd9cbb8, 0x162b5c, 0xfff5e3, 0x1d4fb8, 0x102863, 0xffa638),
+  colors(
+    0xe6d4be,
+    0xbd9c7e,
+    0x26d1bd,
+    0x159ca3,
+    0xd9cbb8,
+    0x162b5c,
+    0xfff5e3,
+    0x1d4fb8,
+    0x102863,
+    0xffa638,
+  ),
 ]
 const [slate, cut, clay, bedrockCol] = colors(0x48425e, 0xf28d49, 0xffc680, 0x1e2236)
 const gems = colors(0xffb80d, 0x00f5ff, 0xff3b24)
@@ -126,7 +154,7 @@ function finish(clock, biomeIdx) {
   return mat
 }
 
-// Paint vertex colors & shader flags for any macro terrain vertex or DC vertex
+// Paint vertex colors & shader flags for any macro terrain vertex or carved vertex
 function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshState = 0) {
   const [earth, loam, grass, moss, stone, cave, flagstone, masonry, , trim] = biomes[biome]
   const wave = Math.sin(x * 0.025 + z * 0.019) + 0.55 * Math.cos(z * 0.038 - x * 0.016)
@@ -135,40 +163,68 @@ function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshStat
   const slope = ramp((ny - 0.52) * 2.5)
   const isWall = 1 - slope
 
-  let r = 0, g = 0, b = 0
-  let flagX = 0, flagY = 0, flagZ = 0
+  let r = 0,
+    g = 0,
+    b = 0
+  let flagX = 0,
+    flagY = 0,
+    flagZ = 0
   const baseCol =
-    matId === 1 ? earth :
-    matId === 2 ? gems[0] :
-    matId === 3 ? gems[1] :
-    matId === 4 ? gems[2] :
-    matId === 5 ? stone :
-    matId === 6 ? grass :
-    matId === 7 ? flagstone :
-    matId === 8 ? cave :
-    matId === 9 ? slate :
-    matId === 10 ? trim :
-    matId === 11 ? bedrockCol : masonry
+    matId === 1
+      ? earth
+      : matId === 2
+        ? gems[0]
+        : matId === 3
+          ? gems[1]
+          : matId === 4
+            ? gems[2]
+            : matId === 5
+              ? stone
+              : matId === 6
+                ? grass
+                : matId === 7
+                  ? flagstone
+                  : matId === 8
+                    ? cave
+                    : matId === 9
+                      ? slate
+                      : matId === 10
+                        ? trim
+                        : matId === 11
+                          ? bedrockCol
+                          : masonry
 
   if (matId === 2 || matId === 3 || matId === 4) {
-    r = baseCol.r * 1.45; g = baseCol.g * 1.45; b = baseCol.b * 1.45
+    r = baseCol.r * 1.45
+    g = baseCol.g * 1.45
+    b = baseCol.b * 1.45
     flagX = 0.9
   } else if (matId === 9) {
-    r = baseCol.r; g = baseCol.g; b = baseCol.b
+    r = baseCol.r
+    g = baseCol.g
+    b = baseCol.b
     flagX = -0.38 - freshState * 0.2
   } else if (matId === 11) {
-    r = baseCol.r; g = baseCol.g; b = baseCol.b
+    r = baseCol.r
+    g = baseCol.g
+    b = baseCol.b
     flagX = -0.05
   } else if (matId === 7) {
-    r = baseCol.r; g = baseCol.g; b = baseCol.b
+    r = baseCol.r
+    g = baseCol.g
+    b = baseCol.b
     flagZ = 0.85
   } else if (matId === 10) {
-    r = baseCol.r; g = baseCol.g; b = baseCol.b
+    r = baseCol.r
+    g = baseCol.g
+    b = baseCol.b
     flagY = 0.4
   } else if (isWall > 0.25 && matId !== 11 && matId !== 9) {
     const wc = matId === 5 ? stone : masonry
     const blend = 0.84 + 0.22 * light + 0.06 * wave
-    r = wc.r * blend; g = wc.g * blend; b = wc.b * blend
+    r = wc.r * blend
+    g = wc.g * blend
+    b = wc.b * blend
     flagY = matId === 5 ? 0.45 : 0.85
   } else if (matId === 6) {
     const patch = ramp(0.42 + 0.28 * wave + 0.16 * Math.sin(x * 0.08 - z * 0.06))
@@ -179,7 +235,9 @@ function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshStat
   } else {
     const blend = 0.86 + 0.2 * light + 0.06 * wave
     const c = matId === 1 ? loam : baseCol
-    r = c.r * blend; g = c.g * blend; b = c.b * blend
+    r = c.r * blend
+    g = c.g * blend
+    b = c.b * blend
     flagY = 0.42
   }
 
@@ -189,110 +247,170 @@ function paintSurface(colOut, infoOut, idx, x, y, z, ny, matId, biome, freshStat
     b = b * 0.45 + cut.b * 0.55
   }
   const j = idx * 3
-  colOut[j] = r; colOut[j + 1] = g; colOut[j + 2] = b
-  infoOut[j] = flagX; infoOut[j + 1] = flagY; infoOut[j + 2] = flagZ
+  colOut[j] = r
+  colOut[j + 1] = g
+  colOut[j + 2] = b
+  infoOut[j] = flagX
+  infoOut[j + 1] = flagY
+  infoOut[j + 2] = flagZ
 }
 
-// ---- Sparse Dual Contouring builder for player-carved 12m³ chunks ----
-function makeCarvedMesher(terrain, biome, mat) {
-  const field = new Float32Array(S * S * S)
-  const cells = new Uint16Array(H * HH)
-  const positions = new Float32Array(3 * H * HH)
-  const normals = new Float32Array(3 * H * HH)
-  const rgb = new Float32Array(3 * H * HH)
-  const info = new Float32Array(3 * H * HH)
-  const indices = new Uint16Array(W * W * W * 6)
-  const colTmp = new Float32Array(3), infoTmp = new Float32Array(3)
-  let count = 0, size = 0
+// Split every density cell along the same body diagonal. Adjacent tiles
+// therefore use exactly the same edges, including at negative coordinates.
+// Precompute which edges to interpolate, and wind faces towards air.
+const corner = Array.from({ length: 8 }, (_, i) => new T.Vector3(i & 1, (i >> 1) & 1, i >> 2))
+const halves = [
+  [0, 1, 3, 7],
+  [0, 3, 2, 7],
+  [0, 2, 6, 7],
+  [0, 6, 4, 7],
+  [0, 4, 5, 7],
+  [0, 5, 1, 7],
+]
+const faces = Array.from({ length: 256 }, (_, mask) => {
+  const tris = []
+  for (const tetra of halves) {
+    const solid = tetra.filter((i) => mask & (1 << i))
+    const air = tetra.filter((i) => !(mask & (1 << i)))
+    if (!solid.length || !air.length) continue
+    const [a, b] = solid,
+      [c, d] = air
+    const edges =
+      solid.length === 2
+        ? [
+            [a, c],
+            [a, d],
+            [b, d],
+            [b, c],
+          ]
+        : solid.length === 1
+          ? air.map((j) => [a, j])
+          : solid.map((j) => [j, c])
+    const [p, q, r] = edges.map(([u, v]) => corner[u].clone().lerp(corner[v], 0.5))
+    if (q.sub(p).cross(r.sub(p)).dot(corner[c].clone().sub(corner[a])) < 0) edges.reverse()
+    for (let i = 1; i < edges.length - 1; i++) tris.push(edges[0], edges[i], edges[i + 1])
+  }
+  return tris
+})
 
-  return function buildChunk(key) {
-    const [cx, cy, cz] = key.split(',').map(Number)
-    const ox = cx * CHUNK_SPAN, oy = cy * CHUNK_SPAN, oz = cz * CHUNK_SPAN
-    // Populate local 17³ grid (plus 1 sample padding for gradients computed inline via field)
-    let posCount = 0, negCount = 0
-    for (let z = 0; z < S; z++)
-      for (let y = 0; y < S; y++)
-        for (let x = 0; x < S; x++) {
-          const f = terrain.sample(ox + x * CHUNK_STEP, oy + y * CHUNK_STEP, oz + z * CHUNK_STEP)
-          field[x + y * S + z * SS] = f
-          if (f > 0) posCount++; else negCount++
+// Replace an entire edited tile of the near heightfield. This one mesh
+// contains the intact lid, if any, as well as the cut, tunnel roof and floor.
+// Y never has a chunk boundary that could cut a face in half.
+function makeCarvedMesher(terrain, biome, mat) {
+  const n = CHUNK_N,
+    stride = n + 1,
+    plane = stride * stride,
+    step = CHUNK_SPAN / n
+  const offset = corner.map((p) => p.x + p.z * stride + p.y * plane)
+  const cols = Array(plane)
+  let field = new Float32Array(0)
+  return function build(column, borders) {
+    const { cx, cz, low } = column
+    const ox = cx * CHUNK_SPAN,
+      oz = cz * CHUNK_SPAN
+    let lowest = Infinity,
+      highest = -Infinity
+    for (let k = 0; k <= n; k++)
+      for (let i = 0; i <= n; i++) {
+        const m = terrain.macroInfo(ox + i * step, oz + k * step)
+        cols[k * stride + i] = m
+        lowest = Math.min(lowest, m.h)
+        highest = Math.max(highest, m.h)
+      }
+    // Where this tile meets the 1.5 m grid, the intermediate vertex
+    // must lie on the coarser edge. Edited neighbours share full detail.
+    const skip = nearStep / step
+    function interpolate(index, inc, t) {
+      const a = cols[index - inc * t],
+        b = cols[index + inc * (skip - t)]
+      cols[index] = { ...cols[index], h: a.h + ((b.h - a.h) * t) / skip }
+    }
+    for (let i = 1; i < n; i++) {
+      const t = i % skip
+      if (!t) continue
+      if (borders & 1) interpolate(i * stride, stride, t)
+      if (borders & 2) interpolate(i * stride + n, stride, t)
+      if (borders & 4) interpolate(i, 1, t)
+      if (borders & 8) interpolate(n * stride + i, 1, t)
+    }
+    const dy = CHUNK_STEP
+    const oy = Math.floor(Math.min(lowest, low) / dy) * dy - dy
+    const layers = Math.ceil((highest - oy) / dy) + 1
+    const required = (layers + 1) * plane
+    if (field.length < required) field = new Float32Array(required)
+    for (let k = 0; k <= n; k++)
+      for (let i = 0; i <= n; i++) {
+        const j = k * stride + i,
+          m = cols[j],
+          x = ox + i * step,
+          z = oz + k * step
+        const sample = terrain.meshColumn(x, z, m)
+        for (let l = 0; l <= layers; l++) {
+          const y = oy + l * dy
+          field[l * plane + j] = y > m.h + dy || y < low - dy ? m.h - y : sample(y)
         }
-    if (!posCount || !negCount) return null
-    count = size = 0
-    for (let z = 0; z < W; z++)
-      for (let y = 0; y < W; y++)
-        for (let x = 0; x < W; x++) {
-          const i = x + y * S + z * SS
-          const mask =
-            (field[i] > 0) |
-            ((field[i + 1] > 0) << 1) |
-            ((field[i + S] > 0) << 2) |
-            ((field[i + S + 1] > 0) << 3) |
-            ((field[i + SS] > 0) << 4) |
-            ((field[i + SS + 1] > 0) << 5) |
-            ((field[i + SS + S] > 0) << 6) |
-            ((field[i + SS + S + 1] > 0) << 7)
+      }
+    const pos = [],
+      index = [],
+      colors = [],
+      info = [],
+      cache = new Map()
+    // A lattice edge or an exact zero at a lattice point is shared by
+    // every incident triangle. Avoid slivers on flat, grid-aligned floors.
+    function vertex(i, a, b) {
+      if (a > b) [a, b] = [b, a]
+      const u = i + offset[a],
+        v = i + offset[b]
+      const fa = field[u],
+        fb = field[v]
+      const key = fa === 0 ? u * 8 : fb === 0 ? v * 8 : u * 8 + (b - a)
+      const old = cache.get(key)
+      if (old !== undefined) return old
+      const t = fa / (fa - fb),
+        row = Math.floor(i / plane),
+        col = i % plane
+      const x = ((col % stride) + corner[a].x + (corner[b].x - corner[a].x) * t) * step
+      const y = (row + corner[a].y + (corner[b].y - corner[a].y) * t) * dy
+      const z = (Math.floor(col / stride) + corner[a].z + (corner[b].z - corner[a].z) * t) * step
+      const id = pos.length / 3
+      pos.push(x, y, z)
+      cache.set(key, id)
+      return id
+    }
+    for (let l = 0; l < layers; l++)
+      for (let k = 0; k < n; k++)
+        for (let x = 0; x < n; x++) {
+          const i = l * plane + k * stride + x
+          let mask = 0
+          for (let bit = 0; bit < 8; bit++) if (field[i + offset[bit]] > 0) mask |= 1 << bit
           if (!mask || mask === 255) continue
-          const edges = crossings[mask]
-          let px = 0, py = 0, pz = 0, nx = 0, ny = 0, nz = 0
-          for (let e = 0; e < edges.length; e += 2) {
-            const a = edges[e], b = edges[e + 1]
-            const fa = field[i + offset[a]], fb = field[i + offset[b]]
-            const t = clamp(fa / (fa - fb))
-            const ax = a & 1, ay = (a >> 1) & 1, az = a >> 2
-            const bx = b & 1, by = (b >> 1) & 1, bz = b >> 2
-            px += ax + (bx - ax) * t
-            py += ay + (by - ay) * t
-            pz += az + (bz - az) * t
-          }
-          const n = edges.length >> 1
-          px = ox + (x + px / n) * CHUNK_STEP
-          py = oy + (y + py / n) * CHUNK_STEP
-          pz = oz + (z + pz / n) * CHUNK_STEP
-          const h = 0.25
-          nx = terrain.sample(px - h, py, pz) - terrain.sample(px + h, py, pz)
-          ny = terrain.sample(px, py - h, pz) - terrain.sample(px, py + h, pz)
-          nz = terrain.sample(px, py, pz - h) - terrain.sample(px, py, pz + h)
-          const l = Math.hypot(nx, ny, nz) || 1
-          nx /= l; ny /= l; nz /= l
-          const k = count++
-          positions[k * 3] = px - ox
-          positions[k * 3 + 1] = py - oy
-          positions[k * 3 + 2] = pz - oz
-          normals[k * 3] = nx; normals[k * 3 + 1] = ny; normals[k * 3 + 2] = nz
-          const matId = terrain.materialAt(px, py, pz)
-          paintSurface(colTmp, infoTmp, 0, px, py, pz, ny, matId, biome, terrain.freshAt(px, py, pz))
-          rgb[k * 3] = colTmp[0]; rgb[k * 3 + 1] = colTmp[1]; rgb[k * 3 + 2] = colTmp[2]
-          info[k * 3] = infoTmp[0]; info[k * 3 + 1] = infoTmp[1]; info[k * 3 + 2] = infoTmp[2]
-          cells[x + y * H + z * HH] = k
-          if (x && y && z) {
-            const sign = mask & 1, change = sign ? 255 - mask : mask
-            const emit = (u, v) => {
-              const a = cells[x + y * H + z * HH]
-              const b = cells[x + y * H + z * HH - (sign ? u : v)]
-              const c = cells[x + y * H + z * HH - u - v]
-              const d = cells[x + y * H + z * HH - (sign ? v : u)]
-              if (size + 6 <= indices.length) {
-                indices[size++] = a; indices[size++] = b; indices[size++] = c
-                indices[size++] = c; indices[size++] = d; indices[size++] = a
-              }
-            }
-            if (change & 2) emit(H, HH)
-            if (change & 4) emit(HH, 1)
-            if (change & 16) emit(1, H)
+          const triangles = faces[mask]
+          for (let f = 0; f < triangles.length; f += 3) {
+            const a = vertex(i, ...triangles[f]),
+              b = vertex(i, ...triangles[f + 1]),
+              c = vertex(i, ...triangles[f + 2])
+            if (a !== b && b !== c && c !== a) index.push(a, b, c)
           }
         }
-    if (!size) return null
+    if (!index.length) return null
     const g = new T.BufferGeometry()
-    g.setAttribute('position', new T.BufferAttribute(positions.slice(0, count * 3), 3))
-    g.setAttribute('normal', new T.BufferAttribute(normals.slice(0, count * 3), 3))
-    g.setAttribute('color', new T.BufferAttribute(rgb.slice(0, count * 3), 3))
-    g.setAttribute('mineral', new T.BufferAttribute(info.slice(0, count * 3), 3))
-    g.setIndex(new T.BufferAttribute(indices.slice(0, size), 1))
+    g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
+    g.setIndex(index)
+    g.computeVertexNormals()
+    const normal = g.attributes.normal.array
+    for (let j = 0; j < pos.length; j += 3) {
+      const x = ox + pos[j],
+        y = oy + pos[j + 1],
+        z = oz + pos[j + 2]
+      const kind = terrain.materialAt(x, y, z)
+      paintSurface(colors, info, j / 3, x, y, z, normal[j + 1], kind, biome, terrain.freshAt(x, y, z, kind))
+    }
+    g.setAttribute('color', new T.Float32BufferAttribute(colors, 3))
+    g.setAttribute('mineral', new T.Float32BufferAttribute(info, 3))
     g.computeBoundingSphere()
     const mesh = new T.Mesh(g, mat)
     mesh.position.set(ox, oy, oz)
-    mesh.receiveShadow = mesh.castShadow = true
+    mesh.castShadow = mesh.receiveShadow = true
     mesh.name = 'Strata'
     return mesh
   }
@@ -304,12 +422,12 @@ export function landscape(world, terrain) {
   const clock = { value: 0 },
     mat = finish(clock, biome)
 
-  // ---- 4 Concentric Snapped Clipmap Rings covering 9.7 km × 9.7 km! ----
+  // ---- Four concentric clipmap rings ----
   // [stepM, halfCells, holeHalfM, yBias]
   const ringConfigs = [
-    { step: 2.5, cells: 36, hole: 0, bias: 0 },         // 180m × 180m ultra-crisp near player
-    { step: 10.0, cells: 36, hole: 80, bias: -0.35 },   // 720m × 720m mid-near terraces
-    { step: 40.0, cells: 36, hole: 320, bias: -1.1 },   // 2.88km × 2.88km mountain valleys
+    { step: nearStep, cells: 60, hole: 0, bias: 0 }, // 180m × 180m ultra-crisp near player
+    { step: 10.0, cells: 36, hole: 80, bias: -0.35 }, // 720m × 720m mid-near terraces
+    { step: 40.0, cells: 36, hole: 320, bias: -1.1 }, // 2.88km × 2.88km mountain valleys
     { step: 140.0, cells: 36, hole: 1280, bias: -3.2 }, // 10.08km × 10.08km entire 4×6km realm!
   ]
   const rings = ringConfigs.map((cfg, idx) => {
@@ -335,30 +453,44 @@ export function landscape(world, terrain) {
     return { ...cfg, idx, side, pos, nrm, rgb, inf, indexBuf, g, mesh, cx: NaN, cz: NaN }
   })
 
-  function rebuildRing(ring, px, pz) {
-    const { step, cells, hole, bias, side, pos, nrm, rgb, inf, indexBuf, g } = ring
-    const snap = ring.idx === 0 ? 5 : step * 2
-    const cx = Math.round(px / snap) * snap
-    const cz = Math.round(pz / snap) * snap
+  function rebuildRing(ring, cx, cz) {
+    const { step, cells, bias, side, pos, nrm, rgb, inf, g } = ring
+    const dx = (cx - ring.cx) / step,
+      dz = (cz - ring.cz) / step
+    // Keep the samples common to both grid origins. Only evaluate new
+    // terrain along exposed strips, even when sprinting diagonally.
+    const first = Math.max(0, -dx),
+      end = Math.min(side, side - dx)
+    const overlap = first < end && Math.abs(dz) < side
     ring.cx = cx
     ring.cz = cz
     ring.mesh.position.set(cx, 0, cz)
     const eps = Math.max(0.8, step * 0.35)
-    for (let kz = 0; kz < side; kz++) {
+    for (let row = 0; row < side; row++) {
+      const kz = dz < 0 ? side - 1 - row : row
+      const reuse = overlap && kz + dz >= 0 && kz + dz < side
+      if (reuse) {
+        const dest = (kz * side + first) * 3
+        const src = dest + (dz * side + dx) * 3
+        for (const attr of [pos, nrm, rgb, inf]) attr.copyWithin(dest, src, src + (end - first) * 3)
+      }
       const lz = (kz - cells) * step
       const wz = cz + lz
       for (let ix = 0; ix < side; ix++) {
         const lx = (ix - cells) * step
         const wx = cx + lx
         const v = kz * side + ix
+        pos[v * 3] = lx
+        pos[v * 3 + 2] = lz
+        if (reuse && ix >= first && ix < end) continue
         const mInfo = terrain.macroInfo(wx, wz)
         const wy = mInfo.h + bias
-        pos[v * 3] = lx
         pos[v * 3 + 1] = wy
-        pos[v * 3 + 2] = lz
         const hx = terrain.macroInfo(wx + eps, wz).h - terrain.macroInfo(wx - eps, wz).h
         const hz = terrain.macroInfo(wx, wz + eps).h - terrain.macroInfo(wx, wz - eps).h
-        const nx = -hx, ny = 2 * eps, nz = -hz
+        const nx = -hx,
+          ny = 2 * eps,
+          nz = -hz
         const len = Math.hypot(nx, ny, nz) || 1
         nrm[v * 3] = nx / len
         nrm[v * 3 + 1] = ny / len
@@ -366,6 +498,16 @@ export function landscape(world, terrain) {
         paintSurface(rgb, inf, v, wx, wy, wz, ny / len, mInfo.mat, biome)
       }
     }
+    if (!ring.idx || !g.index.version) updateIndex(ring)
+    g.attributes.position.needsUpdate = true
+    g.attributes.normal.needsUpdate = true
+    g.attributes.color.needsUpdate = true
+    g.attributes.mineral.needsUpdate = true
+    g.computeBoundingSphere()
+  }
+
+  function updateIndex(ring) {
+    const { step, side, hole, cells, cx, cz, indexBuf, g } = ring
     let idx = 0
     for (let kz = 0; kz < side - 1; kz++) {
       const lz = (kz - cells + 0.5) * step
@@ -373,79 +515,112 @@ export function landscape(world, terrain) {
         const lx = (ix - cells + 0.5) * step
         // Punch center hole for higher-res inner clipmap ring!
         if (hole > 0 && Math.abs(lx) < hole && Math.abs(lz) < hole) continue
-        // On Ring 0, punch ONLY quads strictly inside the carved crater/tunnel opening!
-        if (ring.idx === 0 && terrain.hasStrokeAt(cx + lx, cz + lz, 0.25)) continue
+        // A complete tile is replaced, even for a sub-cell tap or a buried tunnel.
+        if (
+          !ring.idx &&
+          active.size &&
+          active.has(tileKey(Math.floor((cx + lx) / CHUNK_SPAN), Math.floor((cz + lz) / CHUNK_SPAN)))
+        )
+          continue
         const a = kz * side + ix
         const b = a + 1
         const c = a + side
         const d = c + 1
-        indexBuf[idx++] = a; indexBuf[idx++] = c; indexBuf[idx++] = b
-        indexBuf[idx++] = b; indexBuf[idx++] = c; indexBuf[idx++] = d
+        indexBuf[idx++] = a
+        indexBuf[idx++] = c
+        indexBuf[idx++] = b
+        indexBuf[idx++] = b
+        indexBuf[idx++] = c
+        indexBuf[idx++] = d
       }
     }
     g.setDrawRange(0, idx)
-    g.attributes.position.needsUpdate = true
-    g.attributes.normal.needsUpdate = true
-    g.attributes.color.needsUpdate = true
-    g.attributes.mineral.needsUpdate = true
     g.index.needsUpdate = true
-    g.computeBoundingSphere()
   }
 
-  // ---- Sparse Carved Dual-Contouring Chunks ----
-  const carvedChunks = new Map()
+  // Keep only nearby edited tiles resident. Restore from touchedColumns
+  // lazily on travel, and rebuild the index (not all heights) on a cut.
+  const active = new Map()
   const buildCarved = makeCarvedMesher(terrain, biome, mat)
-
-  function rebuildCarved(key) {
-    const prev = carvedChunks.get(key)
-    if (prev) {
-      group.remove(prev)
-      prev.geometry.dispose()
-      carvedChunks.delete(key)
-    }
-    const mesh = buildCarved(key)
-    if (mesh) {
-      group.add(mesh)
-      carvedChunks.set(key, mesh)
+  const tileKey = (cx, cz) => cx + ',' + cz
+  const radius = 48 / CHUNK_SPAN
+  function release(column) {
+    if (column.mesh) {
+      group.remove(column.mesh)
+      column.mesh.geometry.dispose()
+      column.mesh = null
     }
   }
-
-  let forceNear = false
-  if (terrain.touchedChunks) {
-    for (const k of terrain.touchedChunks) rebuildCarved(k)
+  function refreshTiles(x, z) {
+    let membershipChanged = false
+    const bx = Math.floor(x / CHUNK_SPAN),
+      bz = Math.floor(z / CHUNK_SPAN)
+    const near = new Map()
+    for (let dz = -radius; dz <= radius; dz++)
+      for (let dx = -radius; dx <= radius; dx++) {
+        const cx = bx + dx,
+          cz = bz + dz,
+          key = tileKey(cx, cz)
+        const low = terrain.touchedColumns.get(key)
+        if (low === undefined) continue
+        const col = active.get(key) ?? { cx, cz }
+        col.low = low
+        near.set(key, col)
+      }
+    for (const [key, col] of active)
+      if (!near.has(key)) {
+        release(col)
+        active.delete(key)
+        membershipChanged = true
+      }
+    for (const [key, col] of near) {
+      const { cx, cz } = col
+      const borders =
+        Number(!near.has(tileKey(cx - 1, cz))) |
+        (Number(!near.has(tileKey(cx + 1, cz))) << 1) |
+        (Number(!near.has(tileKey(cx, cz - 1))) << 2) |
+        (Number(!near.has(tileKey(cx, cz + 1))) << 3)
+      if (!terrain.dirty.has(key) && col.borders === borders && col.mesh) continue
+      const prev = !!col.mesh
+      release(col)
+      col.mesh = buildCarved(col, borders)
+      col.borders = borders
+      if (col.mesh) {
+        group.add(col.mesh)
+        active.set(key, col)
+      } else active.delete(key)
+      if (prev !== !!col.mesh) membershipChanged = true
+    }
+    return membershipChanged
   }
-
+  let lastX = NaN,
+    lastZ = NaN
   function update(x, y, z) {
     clock.value = world.time || 0
-    if (terrain.dirty.size) {
-      for (const key of terrain.dirty) rebuildCarved(key)
+    const bx = Math.floor(x / CHUNK_SPAN),
+      bz = Math.floor(z / CHUNK_SPAN)
+    let updateMask = false
+    if (terrain.dirty.size || lastX !== bx || lastZ !== bz) {
+      updateMask = refreshTiles(x, z)
       terrain.dirty.clear()
-      forceNear = true
+      lastX = bx
+      lastZ = bz
     }
     for (const ring of rings) {
-      const thresh = ring.idx === 0 ? 5 : ring.step * 2
-      if (
-        (ring.idx === 0 && forceNear) ||
-        Number.isNaN(ring.cx) ||
-        Math.abs(x - ring.cx) >= thresh ||
-        Math.abs(z - ring.cz) >= thresh
-      ) {
-        rebuildRing(ring, x, z)
-      }
-    }
-    forceNear = false
-    for (const mesh of carvedChunks.values()) {
-      const p = mesh.position
-      const dx = x - p.x, dy = y - p.y, dz = z - p.z
-      mesh.visible = dx * dx + dy * dy + dz * dz < 140 * 140
+      const snap = ring.idx === 0 ? 6 : ring.step
+      const cx = Math.round(x / snap) * snap,
+        cz = Math.round(z / snap) * snap
+      if (cx !== ring.cx || cz !== ring.cz) {
+        rebuildRing(ring, cx, cz)
+      } else if (!ring.idx && updateMask) updateIndex(ring)
     }
   }
 
   function dispose() {
     for (const ring of rings) ring.g.dispose()
-    for (const mesh of carvedChunks.values()) mesh.geometry.dispose()
+    for (const col of active.values()) release(col)
     mat.dispose()
-    carvedChunks.clear()
+    active.clear()
     group.clear()
   }
 

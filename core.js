@@ -1,7 +1,7 @@
-import { bombs } from './bomb.js?v=6'
-import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=6'
-import { generate, attach, BOTTOM, TOP, HALF_X, HALF_Z, resetBody } from './world.js?v=6'
-import { moveBody, ray, clear } from './motion.js?v=6'
+import { bombs } from './bomb.js?v=6.0.1'
+import { direct, visible, cancel, reach, safeShot } from './encounter.js?v=6.0.1'
+import { generate, attach, BOTTOM, TOP, HALF_X, HALF_Z, resetBody } from './world.js?v=6.0.1'
+import { moveBody, ray, clear } from './motion.js?v=6.0.1'
 export const TAU = Math.PI * 2
 export const dist = (a, b) => Math.hypot(a.x - b.x, a.y - b.y, a.z - b.z)
 export const clamp = (v, min, max) => Math.max(min, Math.min(max, v))
@@ -125,6 +125,10 @@ export class Run {
     this.s = stats(this.w.p)
     this.w.p.hp = Math.min(this.s.hp, this.w.p.hp)
   }
+  depth() {
+    const { p } = this.w
+    return Math.max(0, (this.land.macroInfo?.(p.x, p.z).h ?? 0) - p.y)
+  }
   energy(n) {
     const p = this.w.p
     p.ki = clamp(p.ki + n, 0, 100)
@@ -232,7 +236,7 @@ export class Run {
     )
   }
   // Erode the stroke, then propagate explosive veins. No grid snapping.
-  breakRock(a, b, r, strength = 1, floor = -35, special = false) {
+  breakRock(a, b, r, strength = 1, floor = (this.land.bottom ?? BOTTOM) - 5, special = false) {
     const { w, land, s } = this,
       { p, enemies } = w
     const wave = [[a, b, r]],
@@ -245,7 +249,7 @@ export class Run {
       blue = 0
     for (let j = 0; j < wave.length; j++) {
       const [u, v, size] = wave[j]
-      const mark = land.cut(u, v, size, j ? 3 : strength, j ? BOTTOM - 5 : floor)
+      const mark = land.cut(u, v, size, j ? 3 : strength, j ? (land.bottom ?? BOTTOM) - 5 : floor)
       if (!mark) continue
       const { counts, blast, kind } = mark
       crack += mark.crack
@@ -299,7 +303,7 @@ export class Run {
       this.emit('coin', p, n)
     }
     if (wave.length > 1) this.emit('text', a, '火脈連鎖 ×' + (wave.length - 1), '#ffac59')
-    if (w.d % 3 !== 0 && p.y < -1 && volume > 1 && Math.random() < 0.04) this.loot(1)
+    if (w.d % 3 !== 0 && volume > 1 && this.depth() > 1 && Math.random() < 0.04) this.loot(1)
     return true
   }
   drill(mode, tilt, target) {
@@ -312,7 +316,7 @@ export class Run {
     else if (this.tunnelY == null || Math.abs(p.y - this.tunnelY) > 0.38) this.tunnelY = p.y
     let a = { x: p.x, y: (this.tunnelY ?? p.y) + 0.84, z: p.z },
       b,
-      base = BOTTOM - 5
+      base = (this.land.bottom ?? BOTTOM) - 5
     if (!target && mode !== 'down' && d.pitch <= 0) base = this.tunnelY ?? p.y
     let r = mode === 'down' ? 1.34 : 1.38
     let force = 1
@@ -351,53 +355,61 @@ export class Run {
     } else p.dig = 0.07
     return changed
   }
-  surface() {
-    const { p, checkpoint, gate } = this.w
-    const hx = this.land.halfX ?? HALF_X
-    const hz = this.land.halfZ ?? HALF_Z
-    const bot = this.land.bottom ?? BOTTOM
-    const top = this.land.top ?? TOP
-    const anchor = checkpoint || this.land.spawn || { x: 0, z: 0, y: 20 }
-    let best = null
-    for (let ring = 0; ring < 32 && !best; ring += 2)
-      for (let i = 0; i < 1 + ring * 6; i++) {
-        const a = (i * TAU) / (1 + ring * 6)
-        const x = clamp(anchor.x + ring * Math.cos(a), -hx + 10, hx - 10),
-          z = clamp(anchor.z + ring * Math.sin(a), -hz + 10, hz - 10)
-        const y = this.land.surface(x, z, top - 0.1)
-        const macroH = this.land.macroInfo ? this.land.macroInfo(x, z).h : y
+  landingNear(anchor) {
+    const { land, w } = this
+    const hx = land.halfX ?? HALF_X
+    const hz = land.halfZ ?? HALF_Z
+    const bot = land.bottom ?? BOTTOM
+    const top = land.top ?? TOP
+    // Start beside a waystone so its raised plinth never hides the ninja.
+    const side = w.gate ? Math.atan2(w.gate.x - anchor.x, anchor.z - w.gate.z) : 0
+    const support = (x, z) => {
+      const h = land.macroInfo?.(x, z).h ?? land.surface(x, z, top - 0.1)
+      if (h < bot + 16 || !land.get(x, h - 0.35, z)) return -Infinity
+      return land.surface(x, z, h + 0.2)
+    }
+    for (let ring = 0; ring <= 32; ring += 2) {
+      const count = 1 + ring * 4
+      for (let i = 0; i < count; i++) {
+        const a = side + (i * TAU) / count
+        const x = clamp(anchor.x + ring * Math.cos(a), -hx + 10, hx - 10)
+        const z = clamp(anchor.z + ring * Math.sin(a), -hz + 10, hz - 10)
+        if (land.checkpoints?.some((cp) => Math.hypot(cp.x - x, cp.z - z) < 3)) continue
+        const y = support(x, z)
+        if (!Number.isFinite(y)) continue
         if (
-          y < bot + 16 ||
-          y < macroH - 2.5 ||
-          this.land.surface(x + 0.8, z, y + 2) < y - 1.5 ||
-          this.land.surface(x - 0.8, z, y + 2) < y - 1.5
+          Math.abs(support(x + 0.8, z) - y) <= 0.35 &&
+          Math.abs(support(x - 0.8, z) - y) <= 0.35 &&
+          Math.abs(support(x, z + 0.8) - y) <= 0.35 &&
+          Math.abs(support(x, z - 0.8) - y) <= 0.35
         )
-          continue
-        best = { x, y, z }
-        break
+          return { x, y, z }
       }
+    }
+    return null
+  }
+  surface(anchor = this.w.checkpoint || this.land.spawn, warp = false) {
+    const { p, gate } = this.w
+    let best = this.landingNear(anchor)
     if (!best) {
-      const sp = this.land.spawn || anchor
-      const y = this.land.surface(sp.x, sp.z, top - 0.1)
-      best = { x: sp.x, y: Math.max(y, sp.y ?? 20), z: sp.z }
+      if (warp) return false
+      // A whole district can be excavated. Prefer another safe point if needed.
+      for (const point of [this.land.spawn, ...(this.land.checkpoints || [])]) {
+        if (point && (best = this.landingNear(point))) break
+      }
+      if (!best) return false
     }
     this.tunnelY = null
     const aimYaw = gate ? Math.atan2(gate.x - best.x, best.z - gate.z) : 0
     resetBody(p, best, Math.PI - aimYaw)
     Object.assign(this.w, { yaw: aimYaw, pitch: 0.22, through: false, diving: false })
     this.emit('return', p)
+    return true
   }
   warp(idx) {
-    const cps = this.land.checkpoints
-    if (!cps?.[idx] || !this.w.lit?.includes(idx)) return false
-    const cp = cps[idx]
-    const y = this.land.surface(cp.x, cp.z, this.land.top ?? TOP)
-    const dest = { x: cp.x, y: Math.max(y, cp.y ?? 10), z: cp.z }
-    this.w.checkpoint = { ...dest }
-    const aimYaw = this.w.gate ? Math.atan2(this.w.gate.x - dest.x, dest.z - this.w.gate.z) : 0
-    resetBody(this.w.p, dest, Math.PI - aimYaw)
-    Object.assign(this.w, { yaw: aimYaw, pitch: 0.22, through: false, diving: false })
-    this.emit('return', dest)
+    const cp = this.land.checkpoints?.[idx]
+    if (!cp || !this.w.lit?.includes(idx) || !this.surface(cp, true)) return false
+    this.w.checkpoint = { x: cp.x, y: cp.y, z: cp.z }
     return true
   }
   throwStone() {
@@ -483,9 +495,9 @@ export class Run {
       const d = dist(p, e)
       if (
         e.hp <= 0 ||
-        !clear(this.land, p, e) ||
         d > range + (spin ? 0.8 : 0.12) ||
-        (!spin && (e.x - p.x) * sx + (e.z - p.z) * sz < -0.22 * d)
+        (!spin && (e.x - p.x) * sx + (e.z - p.z) * sz < -0.22 * d) ||
+        !clear(this.land, p, e)
       )
         continue
       hits++
@@ -658,7 +670,7 @@ export class Run {
     if (bat && d < 13 && e.alert > 0 && e.advance)
       e.vy = clamp((p.y + 0.38 + Math.sin(this.w.time * 2) * 0.45 - e.y) * 3, -4, 4) + dt * 30
     moveBody(this.land, e, dt, dx, dz, jump)
-    if (e.y < BOTTOM - 1) this.hurt(e, e.hp)
+    if (e.y < (this.land.bottom ?? BOTTOM) - 1) this.hurt(e, e.hp)
   }
   step(dt, input) {
     const w = this.w,
@@ -771,7 +783,13 @@ export class Run {
     const geysers = this.land.geysers
     if (geysers?.length) {
       for (const gy of geysers) {
-        if (Math.hypot(p.x - gy.x, p.z - gy.z) < 5.2 && Math.abs(p.y - gy.y) < 18 && p.vy < gy.lift * 0.85) {
+        if (
+          Math.hypot(p.x - gy.x, p.z - gy.z) < 5.2 &&
+          p.y >= gy.y - 0.35 &&
+          p.y < gy.y + 18 &&
+          p.vy < gy.lift * 0.85 &&
+          !this.land.get(p.x, p.y + 1.8, p.z)
+        ) {
           p.vy = gy.lift
           p.grounded = false
           p.doubleReady = true
@@ -801,8 +819,7 @@ export class Run {
         if (Math.hypot(p.x - cp.x, p.z - cp.z) < 16 && Math.abs(p.y - (cp.y ?? p.y)) < 22) {
           w.lit.push(i)
           w.checkpoint = { x: cp.x, y: cp.y ?? p.y, z: cp.z }
-          this.emit('gate', cp)
-          this.emit('text', cp, (cp.name || '篝火') + ' 解放', '#ffe58f')
+          this.emit('waystone', cp)
         }
       }
     }

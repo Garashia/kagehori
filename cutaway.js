@@ -31,7 +31,7 @@ export function section(scene, land, software) {
       stamp = ''
       return
     }
-    const tag = camera.matrixWorld.elements.join() + ',' + camera.aspect + ',' + depth
+    const tag = camera.matrixWorld.elements.join() + ',' + camera.aspect + ',' + camera.fov + ',' + depth
     if (tag === stamp && !dirty) return
     stamp = tag
     const height = depth * Math.tan((camera.fov * Math.PI) / 360) * 2.04,

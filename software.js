@@ -104,7 +104,7 @@ export class SoftwareView {
       const m = l.matrixWorld.elements
       key.push(m[12], m[13], m[14], l.color.getHex(), Math.round(l.intensity))
     }
-    for (const n of this.land) key.push(n.id)
+    for (const n of this.land) key.push(n.id, n.geometry.index?.version, n.geometry.attributes.position.version)
     const stamp = key.join(',')
     const still =
       this.stillKey === stamp && this.cachedSky === scene.userData.skyCanvas && this.land.length > 0

@@ -118,7 +118,7 @@ export function buildMonuments(world, terrain) {
   const [stone, stoneDark, trim, accent, accentLit, wood, waterCol, foamCol] = realmPalette[biome]
   const group = new T.Group()
   const matLit = new T.MeshLambertMaterial({ vertexColors: true, flatShading: true })
-  const matGlow = new T.MeshBasicMaterial({ vertexColors: true, flatShading: true })
+  const matGlow = new T.MeshBasicMaterial({ vertexColors: true })
   const solid = makeBuilder()
   const lit = makeBuilder()
   const animated = []

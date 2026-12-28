@@ -1,7 +1,7 @@
 // Camera-space guidance for bombs and enemies. All guides are projected from
 // game positions, so changing the aspect ratio never changes a throw.
-import { arc } from './bomb.js?v=6'
-import { ray } from './motion.js?v=6'
+import { arc } from './bomb.js?v=6.0.1'
+import { ray } from './motion.js?v=6.0.1'
 
 const tau = 2 * Math.PI
 const clamp = (x, a, b) => Math.max(a, Math.min(x, b))

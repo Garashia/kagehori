@@ -7,9 +7,9 @@
 // 10 carved trim/alabaster, 11 unbreakable bedrock, 12 ishigaki/ashlar masonry wall.
 export const STEP = 0.65,
   INV_STEP = 1 / STEP,
-  CHUNK_SPAN = 12,
-  CHUNK_N = 16,
-  CHUNK_STEP = CHUNK_SPAN / CHUNK_N // 0.75 m per DC cell inside carved chunks
+  CHUNK_SPAN = 3,
+  CHUNK_N = 8,
+  CHUNK_STEP = 0.75 // Vertical mesh spacing and the original material/reward sampling interval
 
 // Default world metrics (updated per realm on land instances)
 export const BOTTOM = -80,
@@ -432,10 +432,9 @@ export function makeLand(seed, d, strokes = []) {
   const strokeGrid = new Map()
   const cracks = new Map()
   const dirty = new Set()
-  const touchedChunks = new Set()
+  const touchedColumns = new Map()
 
   function gridKey(cx, cz) { return cx + ',' + cz }
-  function chunkKey(cx, cy, cz) { return cx + ',' + cy + ',' + cz }
   function indexStroke(data) {
     const [ax, , az, bx, , bz, r] = data
     const pad = r + 1.5
@@ -478,20 +477,32 @@ export function makeLand(seed, d, strokes = []) {
     return max(sqrt(dx * dx + dy * dy + dz * dz) - r, base - y)
   }
 
-  function sample(x, y, z) {
+  const rockFloor = (h) => min(h, max(h - BEDROCK_DEPTH, bottom + 14))
+
+  function sample(x, y, z, info = null, strokesHere) {
     if (abs(x) > halfX || abs(z) > halfZ || y < bottom - 2 || y > top + 4) return -4
-    const info = macroInfo(x, z)
-    let f = info.h - y
-    // Unbreakable bedrock seal: strokes can never carve deeper than BEDROCK_DEPTH or bottom + 14.
-    if (f >= BEDROCK_DEPTH || y <= bottom + 14) return f
-    const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
-    if (list) {
-      for (let i = 0; i < list.length; i++) {
-        const edge = strokeEdge(list[i], x, y, z)
-        if (edge < f) f = edge
+    info ??= macroInfo(x, z)
+    const depth = info.h - y
+    const list = strokesHere ?? strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
+    if (!list?.length) return depth
+    const slate = depth > 3.5 && materialAt(x, y, z, info) === 9
+    let f = depth, first = depth, second = depth
+    for (const data of list) {
+      let edge = strokeEdge(data, x, y, z)
+      if (slate && data[9]) {
+        // A point in slate opens where three weak cuts overlap. Keep the
+        // third-smallest distance, so even partially overlapping cuts agree
+        // between the collision probes and the mesh, including between cells.
+        const larger = max(edge, first)
+        first = min(edge, first)
+        edge = max(larger, second)
+        second = min(larger, second)
       }
+      f = min(f, edge)
     }
-    return f
+    // Intersect the cut with the rock floor as a continuous signed field.
+    // Jumping to full depth at the boundary placed the floor above bedrock.
+    return max(f, rockFloor(info.h) - y)
   }
   const get = (x, y, z) => sample(x, y, z) > 0
 
@@ -500,34 +511,48 @@ export function makeLand(seed, d, strokes = []) {
     const info = macroInfo(x, z)
     const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
     // Fast path: 99.99% of untouched 24 km² returns exact analytic height in O(1)!
-    if (!list) return info.h <= from + 0.05 ? info.h : info.h
-    // When carved strokes exist nearby, scan accurately with step refinement!
-    let y = min(from, max(info.h + 0.2, from))
-    let a = sample(x, y, z)
+    if (!list) return info.h
+    // A sloping rock lip may be thinner than one sampling step.
+    if (from >= info.h && sample(x, info.h - 0.001, z, info) > 0) return info.h
+    let y = min(from, info.h + 0.2)
+    let a = sample(x, y, z, info)
     if (a > 0) {
       for (let i = 0; i < 6 && a > 0; i++) {
         y += STEP
-        a = sample(x, y, z)
+        a = sample(x, y, z, info)
       }
       if (a > 0) return y
     }
-    const yFloor = max(bottom, info.h - 48)
-    for (let cy = y - STEP; cy >= yFloor; cy -= STEP) {
-      const b = sample(x, cy, z)
+    const yFloor = rockFloor(info.h)
+    while (y > yFloor) {
+      const cy = max(yFloor, y - STEP)
+      const b = sample(x, cy, z, info)
       if (b > 0) return mix(y, cy, a / (a - b))
       y = cy
       a = b
     }
-    return max(bottom, info.h - BEDROCK_DEPTH)
+    return yFloor
   }
 
-  function freshAt(x, y, z) {
-    const k = floor(x / 0.75) + ',' + floor(y / 0.75) + ',' + floor(z / 0.75)
+  function freshAt(x, y, z, kind = materialAt(x, y, z)) {
+    if (kind === 9) {
+      // The coarse fresh-dirt marker can include a cut's outer rim. Only
+      // hits at this precise point count towards breaking the slate.
+      let hits = 0
+      const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
+      if (!list) return 0
+      for (const data of list) {
+        if (strokeEdge(data, x, y, z) > 0) continue
+        if (!data[9] || ++hits === 3) return 3
+      }
+      return hits
+    }
+    const k = floor(x / CHUNK_STEP) + ',' + floor(y / CHUNK_STEP) + ',' + floor(z / CHUNK_STEP)
     return cracks.get(k) || 0
   }
 
   function edit(data, record) {
-    const [ax, ay, az, bx, by, bz, r, strength, base] = data
+    const [ax, ay, az, bx, by, bz, r] = data
     const pad = r + 1.1
     const x0 = floor((min(ax, bx) - pad) / CHUNK_STEP) * CHUNK_STEP
     const x1 = ceil((max(ax, bx) + pad) / CHUNK_STEP) * CHUNK_STEP
@@ -543,45 +568,50 @@ export function makeLand(seed, d, strokes = []) {
       for (let x = x0; x <= x1; x += CHUNK_STEP) {
         const info = macroInfo(x, z)
         if (y0 > info.h + 1) continue
+        const yFloor = rockFloor(info.h)
         for (let y = y0; y <= min(y1, info.h + 0.8); y += CHUNK_STEP) {
-          const edge = strokeEdge(data, x, y, z)
-          if (edge > 0.65) continue
-          const f = sample(x, y, z)
-          if (f <= edge) continue
-          const kind = materialAt(x, y, z, info)
-          if (kind === 11) {
-            if (edge <= 0 && f > 0) bedrock++
+          const raw = strokeEdge(data, x, y, z)
+          if (raw > 0.65) continue
+          if (y <= yFloor) {
+            if (raw <= 0 && info.h > y) bedrock++
             continue
           }
-          const ck = floor(x / 0.75) + ',' + floor(y / 0.75) + ',' + floor(z / 0.75)
-          const st = cracks.get(ck) || 0
-          if (kind === 9 && edge <= 0 && f > 0 && st < 2 && strength < 3) {
-            cracks.set(ck, min(2, st + strength))
-            crack++
-            changed = true
-            continue
+          // Match sample() so hitting the same floor twice yields no more
+          // volume, energy or saved strokes.
+          const edge = max(raw, yFloor - y)
+          const f = sample(x, y, z, info)
+          if (f <= edge) continue
+          const kind = materialAt(x, y, z, info)
+          if (kind === 9 && data[9]) {
+            if (edge > 0 || f <= 0) continue
+            if (freshAt(x, y, z, kind) < 2) {
+              crack++
+              changed = true
+              continue
+            }
           }
           if (edge <= 0 && f > 0) {
             counts[kind]++
             if (kind === 4 && !blast) blast = { x, y, z }
           }
           volume += (ease((f + 0.3) * 1.5) - ease((edge + 0.3) * 1.5)) * cellVol
-          cracks.set(ck, 3)
+          cracks.set(floor(x / CHUNK_STEP) + ',' + floor(y / CHUNK_STEP) + ',' + floor(z / CHUNK_STEP), 3)
           changed = true
         }
       }
     if (!changed) return bedrock > 0 ? { volume: 0, counts, blast: null, crack: 0, bedrock, kind: 11 } : null
     indexStroke(data)
-    const c0x = floor((x0 - 2) / CHUNK_SPAN), c1x = floor((x1 + 2) / CHUNK_SPAN)
-    const c0y = floor((y0 - 2) / CHUNK_SPAN), c1y = floor((y1 + 2) / CHUNK_SPAN)
-    const c0z = floor((z0 - 2) / CHUNK_SPAN), c1z = floor((z1 + 2) / CHUNK_SPAN)
+    // Rebuild every intersected surface tile, including a band around
+    // the rim. A column only needs its lowest edit to include all roofs.
+    const margin = r + 0.85
+    const c0x = floor((min(ax, bx) - margin) / CHUNK_SPAN), c1x = floor((max(ax, bx) + margin) / CHUNK_SPAN)
+    const c0z = floor((min(az, bz) - margin) / CHUNK_SPAN), c1z = floor((max(az, bz) + margin) / CHUNK_SPAN)
     for (let cz = c0z; cz <= c1z; cz++)
-      for (let cy = c0y; cy <= c1y; cy++)
-        for (let cx = c0x; cx <= c1x; cx++) {
-          const k = chunkKey(cx, cy, cz)
-          touchedChunks.add(k)
-          if (record) dirty.add(k)
-        }
+      for (let cx = c0x; cx <= c1x; cx++) {
+        const key = gridKey(cx, cz)
+        touchedColumns.set(key, min(touchedColumns.get(key) ?? Infinity, y0))
+        if (record) dirty.add(key)
+      }
     if (record) strokes.push(data)
     return { volume, counts, blast, crack, bedrock, kind: counts.indexOf(max(...counts)) || 5 }
   }
@@ -590,23 +620,21 @@ export function makeLand(seed, d, strokes = []) {
     const data = [a.x, a.y, a.z, b.x, b.y, b.z, r, strength, base].map(round)
     if (!data.every(Number.isFinite) || r <= 0 || r > 6) return null
     if (abs(data[0]) > halfX + 6 || abs(data[3]) > halfX + 6 || abs(data[2]) > halfZ + 6 || abs(data[5]) > halfZ + 6) return null
+    // Tag only new weak strokes. Nine-field saves previously opened slate in
+    // one hit, so treating them as complete cuts keeps old tunnels passable.
+    if (strength < 3) data.push(1)
     return edit(data, true)
   }
 
-  // Exact XZ stroke overlap query so Ring 0 punches ONLY quads literally inside a carved crater/hole!
-  function hasStrokeAt(x, z, pad = 1.2) {
-    const x0 = floor((x - pad - 6) / CELL), x1 = floor((x + pad + 6) / CELL)
-    const z0 = floor((z - pad - 6) / CELL), z1 = floor((z + pad + 6) / CELL)
-    for (let cz = z0; cz <= z1; cz++)
-      for (let cx = x0; cx <= x1; cx++) {
-        const list = strokeGrid.get(gridKey(cx, cz))
-        if (!list) continue
-        for (let i = 0; i < list.length; i++) {
-          const [ax, , az, bx, , bz, sr] = list[i]
-          if (segInfo(x, z, ax, az, bx, bz).d < max(0.15, sr - 0.95 + pad * 0.2)) return true
-        }
-      }
-    return false
+  // Only strokes close to this vertical line can cross the mesh. Include
+  // the next lattice diagonal as well so the edge interpolation stays smooth.
+  function meshColumn(x, z, info) {
+    const bucket = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
+    const nearby = bucket?.filter(([ax, , az, bx, , bz, radius]) =>
+      segInfo(x, z, ax, az, bx, bz).d <= radius + 1.5,
+    )
+    if (!nearby?.length) return (y) => info.h - y
+    return (y) => sample(x, y, z, info, nearby)
   }
 
   // Replay saved strokes deterministically!
@@ -643,9 +671,9 @@ export function makeLand(seed, d, strokes = []) {
     macroInfo,
     materialAt,
     freshAt,
-    hasStrokeAt,
+    meshColumn,
     dirty,
-    touchedChunks,
+    touchedColumns,
     districts,
     roads,
     bridges,

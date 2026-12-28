@@ -1,7 +1,7 @@
 // Positive density is rock, negative density is air. All coordinates are in metres.
 // Along a vertical line the trilinear field is piecewise linear. Visiting its knots
 // gives an exact surface even for a thin shelf, without a per-frame mesh raycast.
-import { STEP, HALF_X, HALF_Z, BOTTOM, TOP } from './world.js?v=6'
+import { STEP, HALF_X, HALF_Z, BOTTOM, TOP } from './world.js?v=6.0.1'
 const SPACING = STEP
 const WALKABLE = 0.56
 const height = (q) => (q.kind === 'boss' ? 2.24 : 1.52)
@@ -14,10 +14,9 @@ export function floorAt(terrain, x, z, from) {
   const top = terrain.top ?? TOP
   const qFrom = from ?? top - 0.1
   if (Math.abs(x) > hx || Math.abs(z) > hz || qFrom < bot) return bot - 1
-  if (terrain.macroInfo && !terrain.hasStrokeAt?.(x, z, 2)) {
-    const h = terrain.macroInfo(x, z).h
-    return h <= qFrom + 0.05 ? h : h
-  }
+  // The analytic surface query sees the entire radius of a cut, including
+  // its rim. Keep the downward scan for probes that start below a roof.
+  if (terrain.macroInfo && qFrom >= terrain.macroInfo(x, z).h) return terrain.surface(x, z, qFrom)
   let hi = Math.min(qFrom, top),
     upper = terrain.sample(x, hi, z)
   if (Math.abs(upper) < 1e-7) upper = 0

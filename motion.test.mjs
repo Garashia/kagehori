@@ -216,3 +216,15 @@ test('the real trilinear field supports a precise landing and escape after a dee
   for (let i = 0; i < 180 && q.x < x + 2.3; i++) tick(t, q, 6, 0, i % 20 === 0 && q.y < y - 1)
   assert.ok(q.x > x + 2 && q.y > y - 0.4)
 })
+
+test('floor queries include the outside rim of a crater, keeping a thin unbroken cap above it', () => {
+  const {land:t,p} = generate({},1,42)
+  t.cut(p,p,1.34,3)
+  const x = p.x + 1.08
+  assert.ok(floorAt(t,x,p.z) < p.y - 0.65)
+  const cap=generate({},4,42).land
+  const cx=-2011,cz=982, h=cap.surface(cx,cz)
+  cap.cut(body(cx,h,cz),body(cx,h-1,cz),1.34,3)
+  const lip=cx-0.67
+  near(floorAt(cap,lip,cz), cap.macroInfo(lip,cz).h)
+})

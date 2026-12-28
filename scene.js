@@ -1,15 +1,15 @@
-import { section } from './cutaway.js?v=6'
-import { flair } from './flair.js?v=6'
-import { landscape } from './land.js?v=6'
-import { garden } from './garden.js?v=6'
-import { buildMonuments } from './monuments.js?v=6'
-import { buildVista } from './vista.js?v=6'
-import { ray } from './motion.js?v=6'
-import { sky, horizon } from './sky.js?v=6'
-import { SoftwareView } from './software.js?v=6'
+import { section } from './cutaway.js?v=6.0.1'
+import { flair } from './flair.js?v=6.0.1'
+import { landscape } from './land.js?v=6.0.1'
+import { garden } from './garden.js?v=6.0.1'
+import { buildMonuments } from './monuments.js?v=6.0.1'
+import { buildVista } from './vista.js?v=6.0.1'
+import { ray } from './motion.js?v=6.0.1'
+import { sky, horizon } from './sky.js?v=6.0.1'
+import { SoftwareView } from './software.js?v=6.0.1'
 import * as T from 'three'
-import { actor, powderBomb } from './actors.js?v=6'
-import { zone, dist, TAU, clamp } from './core.js?v=6'
+import { actor, powderBomb } from './actors.js?v=6.0.1'
+import { zone, dist, TAU, clamp } from './core.js?v=6.0.1'
 
 const C = (c) => new T.Color(c),
   rand = Math.random
@@ -641,9 +641,9 @@ export class View {
     if (name === 'dig') {
       const colors = [
         0x9c7d7b, 0xc37c45, 0xffc13a, 0x68faff, 0xff5e37, 0x897f87, 0x8ed551, 0xf8bf68, 0x656a99, 0x353b50,
-        0xffeacf,
+        0xffeacf, 0x1e2236, 0x537f8b,
       ]
-      const hard = [5, 8, 9].includes(v),
+      const hard = [5, 8, 9, 11, 12].includes(v),
         gold = v === 2 || v === 3 || v === 4
       const heading = Math.atan2(i.dir.x, i.dir.z),
         energy = clamp(i.volume * 0.095 + 0.46, 0.5, 1.6)
@@ -699,7 +699,7 @@ export class View {
     }
     if (name === 'hit' || name === 'kill')
       burst(name === 'kill' ? 18 : 5, name === 'kill' ? 0xff9239 : 0xffeca8)
-    if (name === 'take' || name === 'gate') burst(20, 0xffcf36)
+    if (name === 'take' || name === 'gate' || name === 'waystone') burst(20, 0xffcf36)
     if (name === 'hurt') this.shake = 0.24
     if (name === 'dash') burst(12, 0xbdf2ff)
     if (['spell', 'smash', 'blast', 'link'].includes(name)) {
