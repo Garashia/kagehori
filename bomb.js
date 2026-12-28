@@ -1,9 +1,10 @@
 // Earth bombs burst on the first wall, floor or ceiling. Moving foes don't
 // intercept a throw meant to open a tunnel behind them.
-import { ray } from './motion.js?v=6.1.0'
+import { ray } from './motion.js?v=7.0.0'
+import { burst } from './shots.js?v=7.0.0'
 
 export const RELOAD = 1.3
-const RADIUS = 3.25
+export const RADIUS = 3.25
 const STEP = 1 / 60
 const GRAVITY = 24
 const SPEED = 14.6
@@ -61,23 +62,6 @@ export function arc(run) {
   return { points, target: points[points.length - 1], radius: RADIUS }
 }
 
-function burst(run, center) {
-  const power = run.s.atk
-  run.breakRock(center, center, RADIUS, 3)
-  run.emit('boom', center, RADIUS)
-  for (const e of run.w.enemies) {
-    if (e.hp <= 0) continue
-    const dx = e.x - center.x,
-      dy = e.y + (e.kind === 'boss' ? 1.12 : 0.76) - center.y,
-      dz = e.z - center.z
-    const d = Math.hypot(dx, dy, dz)
-    const reach = RADIUS + (e.kind === 'boss' ? 0.9 : 0.48)
-    if (d > reach || (d > RADIUS && ray(run.land, center.x, center.y, center.z, dx, dy, dz, d))) continue
-    run.hurt(e, power * (2.25 - d / reach))
-    if (e.hp > 0) run.launch(e, center, 17 - (4 * d) / reach)
-  }
-}
-
 export function bombs(run, dt, fire) {
   const { w } = run
   const { p } = w
@@ -85,9 +69,11 @@ export function bombs(run, dt, fire) {
   w.bombs ??= []
   p.bombCd = Math.max(0, (p.bombCd || 0) - dt)
   if (p.bombCd < 1e-9) p.bombCd = 0
-  if (fire && !p.bombCd) {
+  // Relics can shorten the fuse and let up to three bombs share one reload.
+  const wait = RELOAD * (run.s.fuse ?? 1)
+  if (fire && p.bombCd <= wait * ((run.s.volleys ?? 1) - 1) + 1e-9) {
     w.bombs.push(launch(w))
-    p.bombCd = RELOAD
+    p.bombCd += wait
     p.ang = Math.PI - w.yaw
     run.emit('toss', p)
   }
@@ -96,7 +82,7 @@ export function bombs(run, dt, fire) {
     advance(run.land, q, dt)
     if (q.life <= 0) {
       w.bombs.splice(i, 1)
-      burst(run, point(q))
+      burst(run, point(q), RADIUS, run.s.atk)
     }
   }
 }

@@ -5,10 +5,10 @@
 <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
 <meta name="theme-color" content="#050f18">
 <meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="description" content="忍法・土遁で大地に潜れ。土を掘り、岩を飛ばし、妖の群れを斬り抜ける3DアクションRPG。">
+<meta name="description" content="宝の地図に印を刺し、大地を掘り抜け。迷宮・神器・秘宝・妖怪図鑑を求めて巡る、和風3D探索アクションRPG。">
 <title>影掘り － 地脈の章 － | KAGEHORI</title>
 <link rel="icon" href="./assets/mark.svg">
-<link rel="stylesheet" href="./style.css?v=6.1.0">
+<link rel="stylesheet" href="./style.css?v=7.0.0">
 </head>
 <body>
 <canvas id="stage" aria-label="影掘り 3Dゲーム画面"></canvas>
@@ -38,29 +38,41 @@
    </div>
    <div class="money"><b data-icon="coin"></b><span id="gold">0</span></div>
  </div>
- <div id="quest"><div id="floor"></div><div id="goal"></div><div id="bossbar" hidden><i></i></div></div>
- <nav class="right"><button id="bag" class="disk" data-icon="bag" aria-label="装備"></button><button class="disk" id="pause" data-icon="pause" aria-label="一時停止"></button></nav>
+ <div id="quest"><div id="floor"></div><div id="goal"></div></div>
+ <canvas id="compass" aria-hidden="true"></canvas>
+ <div id="boss" hidden><strong></strong><div id="bossbar"><i></i></div><span id="plates"></span></div>
+ <div id="tasks"></div>
+ <nav class="right"><button id="bag" class="disk" data-icon="bag" aria-label="装備と鍛冶" title="装備と鍛冶（E）"></button><button id="book" class="disk" data-icon="note" aria-label="手帖" title="手帖（N）"></button><button class="disk" id="pause" data-icon="pause" aria-label="一時停止"></button></nav>
  <button id="map" aria-label="地図を拡大"><canvas height="256" width="256"></canvas></button>
  <div id="altitude"></div>
- <div id="shards" aria-label="飛礫の残数"><b data-icon="shard"></b><b data-icon="shard"></b><b data-icon="shard"></b></div>
+ <button id="sense" class="disk" aria-label="千里眼で周囲を探る" title="千里眼（V）　周囲の宝・拠点・隠し部屋を探る"><b data-icon="eye"></b><i></i></button>
+ <div id="belt">
+  <button id="pill" aria-label="丸薬を飲む" title="丸薬（H）"><b data-icon="pill"></b><strong>0</strong></button>
+  <button id="swap" aria-label="得物を持ち替える" title="持ち替え（Z）"><b id="held"></b><span></span><b id="sub"></b></button>
+  <div id="shards" aria-label="飛礫の残数"><b data-icon="shard"></b><b data-icon="shard"></b><b data-icon="shard"></b></div>
+ </div>
  <div id="travel" hidden><span id="axis"></span><span id="volume"></span></div>
  <canvas id="tips"></canvas>
  <div id="stick"><div></div></div>
+ <button id="use" hidden><b data-icon="hand"></b><span></span><kbd>G</kbd></button>
  <div id="controls">
    <button id="ascend" hidden aria-label="浮上して地上へ出る" aria-keyshortcuts="C" title="天井をすり抜けて地上へ出る"><b data-icon="ascend"></b><span>浮上</span><kbd>C</kbd></button>
    <button id="bomb" aria-label="爆弾を投げる" title="タップで投げる・押したまま動かして狙う"><i hidden></i><b data-icon="bomb"></b><span>爆弾</span><kbd>B</kbd><em></em></button>
    <button id="jump" aria-label="跳ぶ" title="空中でもう一度で二段跳び"><b data-icon="jump"></b><span>跳ぶ</span><kbd>Space</kbd></button>
    <button id="dig" aria-label="土遁で掘る" title="長押しで水平掘り・左スティックで方向、上下スライドで傾きを調整"><b data-icon="drill"></b><span>土遁</span><kbd>F</kbd></button>
    <button id="down" aria-label="真下を掘る" title="足元を掘る"><b data-icon="down"></b><span>真下</span><kbd>Q</kbd></button>
-   <button id="sprint" aria-label="疾走" title="長押しで高速疾走・街道でさらに加速"><b data-icon="dash"></b><span>疾走</span><kbd>Shift</kbd></button>
+   <button id="sprint" aria-label="疾走" title="タップで疾走の入切・街道でさらに加速"><b data-icon="dash"></b><span>疾走</span><kbd>Shift</kbd></button>
    <button id="dash" aria-label="影走り"><i></i><b data-icon="dash"></b><span>影走り</span><kbd>K</kbd><em></em></button>
    <button id="spell" aria-label="忍術"><i></i><b data-icon="spell"></b><span>忍術</span><kbd>L</kbd><em></em></button>
    <button id="attack" aria-label="斬撃"><b data-icon="slash"></b><span>斬撃</span><kbd>J</kbd></button>
  </div>
+ <ul id="feed" aria-live="polite"></ul>
+ <div id="banner" hidden><i></i><div><strong></strong><span></span></div></div>
  <div id="hint"></div><div id="toast" role="status"></div><div id="danger"></div>
 </div>
+<div id="veil"><strong></strong><span></span></div>
 <div id="dialog" hidden><section role="dialog" aria-modal="true" aria-labelledby="heading" id="panel"></section></div>
 <noscript>影掘りを遊ぶには JavaScript を有効にしてください。</noscript>
 <script type="importmap">{"imports":{"three":"./assets/three.js"}}</script>
-<script type="module" src="./main.js?v=6.1.0"></script>
+<script type="module" src="./main.js?v=7.0.0"></script>
 </body></html>

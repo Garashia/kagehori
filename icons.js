@@ -32,6 +32,20 @@ const paths = {
   armor: '<path d="m16 6-11 8 5 11 4-3v19h20V22l4 3 5-11-11-8-8 6Zm0 0 17 23m-3-18-10 13m-6 5h20v5H14"/>',
   charm: '<path d="m24 4 13 18-13 19-13-19ZM24 15l5 7-5 7-5-7Zm0 26v4"/>',
   gate: '<path d="M4 8q19 3 40 0M7 13h34M6 21h36M15 14l-2 27m20-27 2 27M24 13v8" stroke-width="4"/>',
+  katana: '<path fill="currentColor" stroke="none" d="M14 28Q30 17 44 3Q42 17 19 33Zm-5-1 3-4 13 14-4 3ZM3 42l9-11 4 5-10 9Z"/>',
+  twin: '<path d="M8 6 34 36M40 6 14 36M27 38l10-8M21 38l-10-8M34 36l5 6M14 36l-5 6" stroke-width="4"/>',
+  hammer: '<path fill="currentColor" stroke="none" d="m18 4 22 15-8 12L10 16Z"/><path d="M22 24 8 45" stroke-width="5"/>',
+  chain: '<path d="M10 44 26 20M20 16q12-14 22 0-12-4-17 7" fill="none" stroke-width="4"/><path d="M12 38q-9 2-6-6t8-3m-8-7a3 3 0 1 0 .1 0" stroke-width="2.6"/>',
+  bow: '<path d="M12 4q30 8 24 36" stroke-width="4"/><path d="M12 4 36 40M6 40 38 10m0 0-9 1m9-1-1 9" stroke-width="2.4"/>',
+  lance: '<path d="M4 44 26 22" stroke-width="4"/><path fill="currentColor" stroke="none" d="m44 4-6 20-9 2-7-7 2-9Z"/><path d="m27 13 9 9" stroke="#1a1420" stroke-width="2"/>',
+  fan: '<path d="M24 42 4 20Q24 2 44 20Z" fill="currentColor" stroke-width="2"/><path d="M24 42 13 13m11 29V9m0 33 11-29" stroke="#1a1420" stroke-width="2"/>',
+  cannon: '<path d="m8 34 24-22 8 9-24 21Z" fill="currentColor"/><path d="m33 9 10 11M6 37l8 8M38 6l3-4m3 8 4-2" stroke-width="3"/>',
+  steel: '<path fill="currentColor" stroke="none" d="m14 14 20-4 10 20-30 8L4 24Z"/><path d="m14 14 6 12 24 4M20 26l-6 12" stroke="#1a1420" stroke-width="2"/>',
+  eye: '<path d="M3 24q21-26 42 0-21 26-42 0Z"/><circle cx="24" cy="24" r="6.5" fill="currentColor"/><path d="M24 4V1M9 9 7 6m32 3 2-3" stroke-width="2.6"/>',
+  pill: '<path d="M19 4h10v6H19ZM16 12h16q6 6 6 15 0 16-14 16T10 27q0-9 6-15Z" fill="currentColor" stroke-width="2"/><path d="M24 20v14m-7-7h14" stroke="#7a1030" stroke-width="4.5"/>',
+  swap: '<path d="M6 17h30l-9-9M42 31H12l9 9" stroke-width="4.4"/>',
+  hand: '<path d="M14 26V11a3 3 0 0 1 6 0v11-15a3 3 0 0 1 6 0v15-12a3 3 0 0 1 6 0v13-7a3 3 0 0 1 6 0v14q0 14-13 14-8 0-12-8l-6-11q0-5 7 1Z"/>',
+  note: '<path d="M10 5h26v38H10ZM10 5v38M17 14h12m-12 8h12m-12 8h7" /><path d="M6 12h7M6 24h7M6 36h7" stroke-width="2.6"/>',
 }
 export function icon(name) {
   return (

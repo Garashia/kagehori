@@ -1,174 +1,8 @@
-// Small articulated paper-doll rigs. Bake the facets of each rigid section once.
-// Instances can leave the scene without destroying the shared mesh resources.
+// Small articulated paper-doll rigs, built from the parts baked in rig.js.
 import * as T from 'three'
-
-const geometry = new Map()
-const material = new T.MeshStandardMaterial({
-  vertexColors: true,
-  roughness: 0.81,
-  metalness: 0.02,
-  flatShading: true,
-})
-// A warm edge catches the light when an enemy can engage. Four shared
-// materials let every rig use the same shader while telegraphing independently.
-const alerts = [0x200906, 0x580e05, 0x8b2608, 0xb54810].map((tint) => {
-  const m = material.clone()
-  m.emissive.setHex(tint)
-  m.onBeforeCompile = (shader) => {
-    shader.fragmentShader = shader.fragmentShader.replace(
-      '#include <opaque_fragment>',
-      `float rim = 1.0 - clamp(abs(dot(normal, normalize(vViewPosition))), 0.0, 1.0);
-       outgoingLight += (vec3(0.77,0.18,0.045) + totalEmissiveRadiance) * rim*rim*rim;
-       #include <opaque_fragment>`,
-    )
-  }
-  return m
-})
-const ink = 0x151530,
-  trim = 0x44447a,
-  silk = 0x2a2956,
-  coal = 0x0d0b22
-const gold = 0xffb322,
-  sun = 0xffed7f,
-  snow = 0xfffdda,
-  silver = 0x91c6f5
-const ruby = 0xe1162c,
-  fire = 0xff4825,
-  wine = 0x8d1331
-const up = new T.Vector3(0, 1, 0),
-  one = new T.Vector3(1, 1, 1)
-const sq = [
-  [-0.65, 1],
-  [0.65, 1],
-  [1, 0.59],
-  [1, -0.59],
-  [0.65, -1],
-  [-0.65, -1],
-  [-1, -0.59],
-  [-1, 0.59],
-]
-
-function bake(design) {
-  const pos = [],
-    rgb = [],
-    color = new T.Color(),
-    v = new T.Vector3()
-  let matrix = new T.Matrix4()
-  function face(c, ...pts) {
-    color.setHex(c)
-    if (c === snow || c === sun) color.multiplyScalar(1.5)
-    for (let i = 2; i < pts.length; i++) {
-      for (const p of [pts[0], pts[i - 1], pts[i]]) {
-        v.fromArray(p).applyMatrix4(matrix)
-        pos.push(v.x, v.y, v.z)
-        rgb.push(color.r, color.g, color.b)
-      }
-    }
-  }
-  function place(p, rotation, draw) {
-    const old = matrix
-    const q = rotation.isQuaternion ? rotation : new T.Quaternion().setFromEuler(new T.Euler(...rotation))
-    matrix = old.clone().multiply(new T.Matrix4().compose(new T.Vector3(...p), q, one))
-    draw()
-    matrix = old
-  }
-  // Sections: [height, half-width, half-depth, colour up to the next ring].
-  function hull(rows, sides = 8) {
-    const path =
-      sides === 'square'
-        ? sq
-        : Array.from({ length: sides }, (_, i) => {
-            const angle = (Math.PI * 2 * (i - 0.5)) / sides
-            return [Math.sin(angle), Math.cos(angle)]
-          })
-    let last, prev
-    for (const [y, w, d, c] of rows) {
-      const ring = path.map(([x, z]) => [x * w, y, z * d])
-      if (!last) face(c, ...ring.slice().reverse())
-      else
-        for (let i = 0; i < path.length; i++) {
-          const j = (i + 1) % path.length
-          face(prev, last[i], last[j], ring[j], ring[i])
-        }
-      prev = c
-      last = ring
-    }
-    face(prev, ...last)
-  }
-  function oval(c, p, w, h, d = w, sides = 8) {
-    place(p, [], () =>
-      hull(
-        [
-          [-h, 0.48 * w, 0.48 * d, c],
-          [-0.44 * h, w, d, c],
-          [0.45 * h, w, d, c],
-          [h, 0.55 * w, 0.55 * d, c],
-        ],
-        sides,
-      ),
-    )
-  }
-  function rod(c, a, b, r, s = r, n = 7) {
-    const axis = new T.Vector3(...b).sub(new T.Vector3(...a))
-    const h = axis.length()
-    place(a, new T.Quaternion().setFromUnitVectors(up, axis.normalize()), () => {
-      hull(
-        [
-          [0, r, r, c],
-          [h, s, s, c],
-        ],
-        n,
-      )
-    })
-  }
-  // Convex inlays, drawn in the XY plane with the front face at z.
-  function plate(c, z, pts, t = 0.025, side = c) {
-    let a = pts.map(([x, y]) => [x, y, z])
-    const area = a.reduce((sum, [x, y], i) => {
-      const [x2, y2] = a[(i + 1) % a.length]
-      return sum + x * y2 - x2 * y
-    }, 0)
-    if (area < 0) a.reverse()
-    const b = a.map(([x, y]) => [x, y, z - t])
-    face(c, ...a)
-    face(side, ...b.slice().reverse())
-    for (let i = 0; i < a.length; i++) {
-      const j = (i + 1) % a.length
-      face(side, a[i], b[i], b[j], a[j])
-    }
-  }
-  function gem(c, x, y, z, w, h) {
-    plate(
-      c,
-      z,
-      [
-        [x - w, y],
-        [x, y + h],
-        [x + w, y],
-        [x, y - h],
-      ],
-      0.04,
-    )
-  }
-  design({ place, face, hull, oval, rod, plate, gem })
-  const g = new T.BufferGeometry()
-  g.setAttribute('position', new T.Float32BufferAttribute(pos, 3))
-  g.setAttribute('color', new T.Float32BufferAttribute(rgb, 3))
-  g.computeVertexNormals()
-  g.computeBoundingSphere()
-  return g
-}
-
-const both = [-1, 1]
-function part(parent, key, p, draw) {
-  if (!geometry.has(key)) geometry.set(key, bake(draw))
-  const m = new T.Mesh(geometry.get(key), material)
-  m.position.set(...p)
-  m.name = key
-  m.castShadow = true
-  parent.add(m)
-  return m
-}
+import { part, both, material, alerts, ink, trim, silk, coal, gold, sun, snow, silver, ruby, fire, wine } from './rig.js?v=7.0.0'
+import * as fiends from './fiends.js?v=7.0.0'
+import { weapon } from './armory.js?v=7.0.0'
 
 // Fitted lacquered shell, brass flanges, vermilion sash, sparking hemp fuse.
 // Stowed and thrown copies share a single baked mesh and material.
@@ -354,12 +188,12 @@ function ninja(rig) {
       gem(silver, s * 0.212, 0.181, 0.487, 0.023, 0.027)
     }
   })
-  const arm = part(body, 'throwing-arm', [-0.31, 0.64, 0.02], ({ rod, oval }) => {
+  const throwing = part(body, 'throwing-arm', [-0.31, 0.64, 0.02], ({ rod, oval }) => {
     rod(ink, [0, 0, 0], [-0.13, -0.24, 0.14], 0.126, 0.09)
     rod(gold, [-0.07, -0.144, 0.087], [-0.087, -0.179, 0.11], 0.126)
     oval(ink, [-0.115, -0.226, 0.148], 0.109, 0.114, 0.116, 6)
   })
-  rig.parent.userData.arm = arm
+  rig.parent.userData.arm = throwing
   const legs = both.map((s) =>
     part(rig, 'tabi', [s * 0.15, 0.248, 0], ({ rod, oval }) => {
       rod(ink, [0, 0.042, 0], [0, -0.145, 0.011], 0.129, 0.11)
@@ -367,7 +201,13 @@ function ninja(rig) {
       oval(coal, [0, -0.174, 0.06], 0.129, 0.074, 0.176, 'square')
     }),
   )
-  const sword = part(body, 'katana', [0.434, 0.43, 0.177], ({ hull, plate, place }) => {
+  const sword = new T.Group()
+  sword.position.set(0.434, 0.43, 0.177)
+  body.add(sword)
+  const offhand = new T.Group()
+  offhand.position.set(-0.45, 0.43, 0.177)
+  body.add(offhand)
+  part(sword, 'katana', [0, 0, 0], ({ hull, plate, place }) => {
     hull(
       [
         [-0.225, 0.045, 0.045, gold],
@@ -406,6 +246,19 @@ function ninja(rig) {
       )
     })
   })
+  // Swap the model in the ninja's hands. Two-handed grips change the pose.
+  let arm = 'katana', held = ''
+  const hands = rig.parent.userData
+  hands.wield = (kind, uid = -1) => {
+    if (held === kind + uid) return
+    held = kind + uid
+    arm = kind
+    sword.clear()
+    offhand.clear()
+    weapon(sword, kind, uid)
+    if (kind === 'twin') weapon(offhand, kind, uid)
+    offhand.visible = kind === 'twin'
+  }
   const scarf = part(body, 'ribbon', [-0.26, 0.699, -0.3], ({ face }) => {
     // Fold each tail along its length, so it doesn't vanish edge-on.
     function tail(points) {
@@ -501,7 +354,16 @@ function ninja(rig) {
       -0.4 * slash,
       -0.98 - 0.13 * step + 1.47 * slash + 0.47 * air,
     )
-    arm.rotation.set(-toss * 1.14, 0, aiming ? -1.73 : -0.86 * toss, 'ZXY')
+    offhand.visible = arm === 'twin' && !aiming && !toss
+    if (arm === 'twin') offhand.rotation.set(0.5 + 1.25 * slash, 0.4 * slash, 0.98 + 0.13 * step - 1.5 * slash)
+    else if (arm === 'bow') {
+      // The bow stays upright; the draw shows in the shoulders.
+      sword.rotation.set(-0.12 + 0.3 * m * (1 - slash), -0.55 - 0.74 * slash, -0.22 * (1 - slash))
+    } else if (arm === 'cannon') sword.rotation.set(1.25 + 0.25 * m - 0.5 * slash, 0, -0.18 * (1 - slash))
+    else if (arm === 'lance') sword.rotation.set(0.95 + 0.62 * slash, 0, -0.5 * (1 - slash))
+    else if (arm === 'hammer') sword.rotation.set(-0.35 + 0.2 * m + 2.1 * Math.min(1, a * 1.6) * (a > 0 ? 1 : 0), 0, -0.62 + 0.6 * slash)
+    sword.position.z = 0.177 + (arm === 'lance' ? 0.42 * slash : arm === 'bow' || arm === 'cannon' ? 0.16 : 0)
+    throwing.rotation.set(-toss * 1.14, 0, aiming ? -1.73 : -0.86 * toss, 'ZXY')
     if (aiming || toss) {
       body.rotation.y += aiming ? -0.13 : 0.55 * toss
       body.rotation.x += 0.28 * toss
@@ -891,20 +753,27 @@ function mushroom(rig) {
   }
 }
 
-export function actor(kind) {
+export function actor(kind, form) {
   const root = new T.Group(),
     rig = new T.Group()
   root.add(rig)
   root.name = kind
+  const shape = kind === 'lord' ? form : kind
   const update =
     kind === 'ninja'
       ? ninja(rig)
-      : kind === 'bat'
+      : shape === 'bat'
         ? bat(rig)
-        : kind === 'mushroom'
+        : shape === 'mushroom'
           ? mushroom(rig)
-          : ogre(rig, kind === 'boss')
+          : fiends[shape]
+            ? fiends[shape](rig)
+            : ogre(rig, kind === 'boss')
+  if (kind === 'lord') fiends.crown(rig, form)
   root.userData.animate = update
+  root.userData.armor = rig.userData.armor
+  root.userData.under = rig.userData.under
+  root.userData.hide = rig.userData.hide
   if (kind !== 'ninja') {
     let current = material
     root.userData.alert = (front, charge) => {
@@ -916,6 +785,7 @@ export function actor(kind) {
       })
     }
   }
+  root.userData.under?.(false)
   update(0, 0, 0)
   return root
 }

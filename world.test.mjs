@@ -17,7 +17,7 @@ test('the four realms alternate 6km×4km and 4km×6km with radically different g
     )
     const w = generate({}, d, 42 + d)
     const t = w.land
-    assert.equal(w.version, 6)
+    assert.equal(w.version, 7)
     assert.equal(t.halfX, bounds.widthKm * 500)
     assert.equal(t.halfZ, bounds.depthKm * 500)
     // Goal sanctuary is genuinely kilometers away (4.5 km – 5.2 km)!
@@ -141,20 +141,14 @@ test('save contains strokes only and replays exact sample, material and cracks',
   assert.equal(loaded.freshAt(x, y - 2, z), w.land.freshAt(x, y - 2, z))
 })
 
-test('boss spawns at the far summit sanctuary every third realm while normal realms place 5 magatama', () => {
+test('every realm holds five distant magatama and no idle boss at the far end', () => {
   for (const d of [1, 2, 3, 4, 5, 6]) {
     const w = generate({}, d, d * 97)
     const jades = w.drops.filter((q) => q.kind === 'jade')
-    const bosses = w.enemies.filter((e) => e.kind === 'boss')
-    if (d % 3 === 0) {
-      assert.equal(bosses.length, 1)
-      assert.equal(jades.length, 0)
-      assert.ok(Math.hypot(bosses[0].x - w.gate.x, bosses[0].z - w.gate.z) < 120)
-    } else {
-      assert.equal(bosses.length, 0)
-      assert.equal(jades.length, 5)
-      // None buried right under spawn!
-      assert.ok(jades.every((j) => Math.hypot(j.x - w.p.x, j.z - w.p.z) > 250))
-    }
+    assert.equal(w.boss, d % 3 === 0)
+    assert.equal(w.enemies.length, 0)
+    assert.equal(jades.length, 5)
+    // None buried right under spawn!
+    assert.ok(jades.every((j) => Math.hypot(j.x - w.p.x, j.z - w.p.z) > 250))
   }
 })

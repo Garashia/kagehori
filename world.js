@@ -5,6 +5,8 @@
 //  0 air, 1 subsoil, 2 gold ore, 3 heal crystal, 4 explosive vein, 5 cliff/quarry rock,
 //  6 terrace turf/moss, 7 flagstone road/plaza, 8 deep vault stone, 9 cracked hard slate,
 // 10 carved trim/alabaster, 11 unbreakable bedrock, 12 ishigaki/ashlar masonry wall.
+import { lairs, scatter, furnish, reveal, PAD, PAD_BLEND } from './wilds.js?v=7.0.0'
+import { burrow, site as footprint } from './crypt.js?v=7.0.0'
 export const STEP = 0.65,
   INV_STEP = 1 / STEP,
   CHUNK_SPAN = 3,
@@ -92,7 +94,10 @@ export function realmBounds(realm) {
   return { halfX: 2000, halfZ: 3000, widthKm: 4, depthKm: 6, bottom: -85, top: 380 }
 }
 
-export function makeLand(seed, d, strokes = []) {
+// Cuts may reach any depth; the bedrock test decides where they end.
+export const ABYSS = -999
+
+export function makeLand(seed, d, strokes = [], delves = {}) {
   const realm = realmOf(d)
   const bounds = realmBounds(realm)
   const { halfX, halfZ, bottom, top } = bounds
@@ -113,6 +118,8 @@ export function makeLand(seed, d, strokes = []) {
   const potionSpots = []
   const enemySpots = []
   const holes = []
+  const pads = []       // Level ground around the labyrinth mouths
+  const vaults = []     // The labyrinths themselves, down in the rock
   const decor = []      // Fixed major landmarks near spawn/goal (general flora streams dynamically!)
 
   let spawn = { x: 0, z: 2300, y: 24 }
@@ -412,12 +419,66 @@ export function makeLand(seed, d, strokes = []) {
       }
     }
 
+    // 5. No hall may poke out of a hillside: fill the valleys above it, then
+    // level the clearing in front of the mouth.
+    for (let i = 0; i < vaults.length; i++) {
+      const { centre, mouth } = vaults[i]
+      const away = max(abs(x - centre.x), abs(z - centre.z)) - centre.half - 4
+      if (away > 56) continue
+      const roof = mouth.y - 0.5 + 1.4 * sin(x * 0.09) * sin(z * 0.083)
+      if (h < roof) h = mix(h, roof, 1 - ease(away / 56))
+    }
+    for (let i = 0; i < pads.length; i++) {
+      const q = pads[i]
+      const dx = x - q.x, dz = z - q.z
+      if (abs(dx) > PAD + PAD_BLEND || abs(dz) > PAD + PAD_BLEND) continue
+      const away = hypot(dx, dz)
+      if (away > PAD + PAD_BLEND) continue
+      h = mix(h, q.y, 1 - ease((away - PAD) / PAD_BLEND))
+      if (away < PAD) mat = away < 13 ? 7 : 6
+    }
+
     if (edge < 260) {
       h = mix(bottom - 10, h, outsideFade)
     }
     return { h, mat, wall }
   }
 
+  const shore = water[0]?.y ?? bottom + 24
+  // The block of a labyrinth runs away from its mouth in whichever of eight
+  // ways disturbs no road, no citadel and the least of the landscape.
+  const ways = [[0, -1], [0, 1], [1, 0], [-1, 0]].flatMap(([x, z]) => [1, 2].map((col) => ({ f: { x, z }, col })))
+  // The first floor always stays above the level of the sea.
+  const dry = shore + (water.length ? 18 : 3)
+  const clearings = lairs[realm].map(({ x, z, floors, theme }, id) => {
+    const mouth = { x, z, y: max(macroInfo(x, z).h, dry) }
+    let best = null
+    for (const { f, col } of ways) {
+      const c = footprint(mouth, f, col)
+      let cost = (4 * (x * f.x + z * f.z)) / -(hypot(x, z) || 1)
+      for (let a = -105; a <= 105; a += 30)
+        for (let b = -105; b <= 105; b += 30) {
+          const u = c.x + a, v = c.z + b
+          if (abs(u) > halfX - 270 || abs(v) > halfZ - 270) cost += 9
+          if (roads.some((q) => segInfo(u, v, q.x0, q.z0, q.x1, q.z1).d < q.hw + 18)) cost += 6
+          if (districts.some((q) => hypot(u - q.x, v - q.z) < q.r * 1.42 + 14)) cost += 3
+          if (macroInfo(u, v).h < mouth.y - 1) cost += 0.25
+        }
+      if (!best || cost < best.cost) best = { cost, f, col }
+    }
+    return { id, seed, floors, theme, mouth, f: best.f, col: best.col, salt: delves[id]?.salt || 0 }
+  })
+  for (const q of clearings) {
+    vaults.push(burrow(q))
+    pads.push(q.mouth)
+  }
+  function vaultAt(x, z) {
+    for (const v of vaults) if (x > v.box.x0 && x < v.box.x1 && z > v.box.z0 && z < v.box.z1 && v.inside(x, z)) return v
+    return null
+  }
+  // The rim around a block stays solid from both sides, so that the two
+  // fields never have to agree on a hole across a vertical seam.
+  const sealed = (x, y, z) => vaults.some((v) => y < v.roof && v.rim(x, z) < 1.5)
   function districtY(x, z) {
     let best = 40, bd = Infinity
     for (const dt of districts) {
@@ -454,16 +515,21 @@ export function makeLand(seed, d, strokes = []) {
   }
 
   function materialAt(x, y, z, baseInfo = null) {
+    const v = vaultAt(x, z)
+    if (v && y < v.roof) return v.materialAt(x, y, z)
+    const cut = v?.skin(x, y, z)
+    if (cut) return cut
     const info = baseInfo || macroInfo(x, z)
     const depth = info.h - y
-    if (depth >= BEDROCK_DEPTH || y <= bottom + 14) return 11 // Unbreakable bedrock!
+    if (!v && depth > 3 && sealed(x, y, z)) return 11
+    if (!v && (depth >= BEDROCK_DEPTH || y <= bottom + 14)) return 11 // Unbreakable bedrock!
     if (depth < 1.1) return info.mat
     // Deterministic 3D mineral veins anywhere across 4km×6km!
     const vh = hash3(floor(x / 3.2), floor(y / 2.6), floor(z / 3.2), seedN + 211)
     if (depth > 2.2 && vh > 0.94) return 2 // gold ore!
     if (depth > 3.2 && vh > 0.89 && vh <= 0.94) return 3 // heal crystal!
     if (depth > 4.2 && vh > 0.855 && vh <= 0.89) return 4 // explosive red crystal!
-    if (depth > 3.5 && isHardSlate(x, y, z)) return 9 // cracked hard slate!
+    if (depth > 3.5 && !v && isHardSlate(x, y, z)) return 9 // cracked hard slate!
     if (depth < 3.6) return info.wall
     return depth > 14 ? 8 : 1
   }
@@ -480,11 +546,19 @@ export function makeLand(seed, d, strokes = []) {
   const rockFloor = (h) => min(h, max(h - BEDROCK_DEPTH, bottom + 14))
 
   function sample(x, y, z, info = null, strokesHere) {
+    const v = vaultAt(x, z)
+    if (v && y < v.roof) return v.sample(x, y, z)
     if (abs(x) > halfX || abs(z) > halfZ || y < bottom - 2 || y > top + 4) return -4
     info ??= macroInfo(x, z)
     const depth = info.h - y
     const list = strokesHere ?? strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
-    if (!list?.length) return depth
+    if (v) {
+      // Above a labyrinth there is no bedrock: a shaft reaches its halls.
+      let f = min(depth, v.gape(x, y, z))
+      if (list) for (const data of list) f = min(f, strokeEdge(data, x, y, z))
+      return f
+    }
+    if (!list?.length || sealed(x, y, z)) return depth
     const slate = depth > 3.5 && materialAt(x, y, z, info) === 9
     let f = depth, first = depth, second = depth
     for (const data of list) {
@@ -508,8 +582,10 @@ export function makeLand(seed, d, strokes = []) {
 
   function surface(x, z, from = top - 0.1) {
     if (abs(x) > halfX || abs(z) > halfZ) return bottom - 1
+    const v = vaultAt(x, z)
+    if (v && from < v.roof) return v.surface(x, z, from)
     const info = macroInfo(x, z)
-    const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL)))
+    const list = strokeGrid.get(gridKey(floor(x / CELL), floor(z / CELL))) || (v && (from < info.h - 0.5 || v.gape(x, info.h, z) < 0.5) ? [] : null)
     // Fast path: 99.99% of untouched 24 km² returns exact analytic height in O(1)!
     if (!list) return info.h
     // A sloping rock lip may be thinner than one sampling step.
@@ -523,7 +599,7 @@ export function makeLand(seed, d, strokes = []) {
       }
       if (a > 0) return y
     }
-    const yFloor = rockFloor(info.h)
+    const yFloor = v ? v.roof : rockFloor(info.h)
     while (y > yFloor) {
       const cy = max(yFloor, y - STEP)
       const b = sample(x, cy, z, info)
@@ -531,10 +607,13 @@ export function makeLand(seed, d, strokes = []) {
       y = cy
       a = b
     }
+    if (v) return v.surface(x, z, v.roof - 0.01)
     return yFloor
   }
 
   function freshAt(x, y, z, kind = materialAt(x, y, z)) {
+    const v = vaultAt(x, z)
+    if (v && y < v.roof) return v.freshAt(x, y, z)
     if (kind === 9) {
       // The coarse fresh-dirt marker can include a cut's outer rim. Only
       // hits at this precise point count towards breaking the slate.
@@ -564,16 +643,19 @@ export function makeLand(seed, d, strokes = []) {
     const counts = Array(13).fill(0)
     const cellVol = CHUNK_STEP ** 3
 
+    const parts = vaults.map((v) => v.edit(data, record)).filter(Boolean)
     for (let z = z0; z <= z1; z += CHUNK_STEP)
       for (let x = x0; x <= x1; x += CHUNK_STEP) {
         const info = macroInfo(x, z)
         if (y0 > info.h + 1) continue
-        const yFloor = rockFloor(info.h)
+        const v = vaultAt(x, z)
+        if (v && y1 < v.roof) continue
+        const yFloor = v ? v.roof - 0.01 : sealed(x, min(y0, info.h), z) ? max(rockFloor(info.h), ...vaults.filter((q) => q.rim(x, z) < 1.5).map((q) => q.roof)) : rockFloor(info.h)
         for (let y = y0; y <= min(y1, info.h + 0.8); y += CHUNK_STEP) {
           const raw = strokeEdge(data, x, y, z)
           if (raw > 0.65) continue
           if (y <= yFloor) {
-            if (raw <= 0 && info.h > y) bedrock++
+            if (!v && raw <= 0 && info.h > y) bedrock++
             continue
           }
           // Match sample() so hitting the same floor twice yields no more
@@ -599,7 +681,16 @@ export function makeLand(seed, d, strokes = []) {
           changed = true
         }
       }
-    if (!changed) return bedrock > 0 ? { volume: 0, counts, blast: null, crack: 0, bedrock, kind: 11 } : null
+    for (const q of parts) {
+      volume += q.volume
+      bedrock += q.bedrock
+      blast ??= q.blast
+      q.counts.forEach((n, i) => (counts[i] += n))
+      // Both sides of the roof plane have to know about a cut across it.
+      if (q.volume > 0) changed = true
+      else if (changed && record) q.keep()
+    }
+    if (!changed && record) return bedrock > 0 ? { volume: 0, counts, blast: null, crack: 0, bedrock, kind: 11 } : null
     indexStroke(data)
     // Rebuild every intersected surface tile, including a band around
     // the rim. A column only needs its lowest edit to include all roofs.
@@ -608,6 +699,8 @@ export function makeLand(seed, d, strokes = []) {
     const c0z = floor((min(az, bz) - margin) / CHUNK_SPAN), c1z = floor((max(az, bz) + margin) / CHUNK_SPAN)
     for (let cz = c0z; cz <= c1z; cz++)
       for (let cx = c0x; cx <= c1x; cx++) {
+        const v = vaultAt((cx + 0.5) * CHUNK_SPAN, (cz + 0.5) * CHUNK_SPAN)
+        if (v && y1 < v.roof - 1) continue
         const key = gridKey(cx, cz)
         touchedColumns.set(key, min(touchedColumns.get(key) ?? Infinity, y0))
         if (record) dirty.add(key)
@@ -616,7 +709,7 @@ export function makeLand(seed, d, strokes = []) {
     return { volume, counts, blast, crack, bedrock, kind: counts.indexOf(max(...counts)) || 5 }
   }
 
-  function cut(a, b, r, strength = 1, base = bottom - 5) {
+  function cut(a, b, r, strength = 1, base = ABYSS) {
     const data = [a.x, a.y, a.z, b.x, b.y, b.z, r, strength, base].map(round)
     if (!data.every(Number.isFinite) || r <= 0 || r > 6) return null
     if (abs(data[0]) > halfX + 6 || abs(data[3]) > halfX + 6 || abs(data[2]) > halfZ + 6 || abs(data[5]) > halfZ + 6) return null
@@ -633,8 +726,19 @@ export function makeLand(seed, d, strokes = []) {
     const nearby = bucket?.filter(([ax, , az, bx, , bz, radius]) =>
       segInfo(x, z, ax, az, bx, bz).d <= radius + 1.5,
     )
-    if (!nearby?.length) return (y) => info.h - y
+    if (!nearby?.length && !vaultAt(x, z)) return (y) => info.h - y
     return (y) => sample(x, y, z, info, nearby)
+  }
+
+  // The stairs break the surface, so their tiles need the carved mesher.
+  for (const v of vaults) {
+    const { stair: q } = v
+    for (let u = q.s; u < q.e; u += 1.5)
+      for (const w of [-3, 0, 3]) {
+        const [x, z] = q.along ? [u, q.c + w] : [q.c + w, u]
+        if (v.gape(x, v.roof + 0.4, z) < 3 || v.gape(x, v.mouth.y, z) < 2)
+          touchedColumns.set(gridKey(floor(x / CHUNK_SPAN), floor(z / CHUNK_SPAN)), v.roof)
+      }
   }
 
   // Replay saved strokes deterministically!
@@ -655,7 +759,7 @@ export function makeLand(seed, d, strokes = []) {
     }
   }
 
-  return {
+  const land = {
     realm,
     halfX,
     halfZ,
@@ -672,6 +776,12 @@ export function makeLand(seed, d, strokes = []) {
     materialAt,
     freshAt,
     meshColumn,
+    vaults,
+    vaultAt,
+    renew(id, salt) {
+      const gone = new Set(vaults[id].renew(salt))
+      for (let i = strokes.length - 1; i >= 0; i--) if (gone.has(strokes[i])) strokes.splice(i, 1)
+    },
     dirty,
     touchedColumns,
     districts,
@@ -693,11 +803,13 @@ export function makeLand(seed, d, strokes = []) {
     perches: jadeSpots.slice(0, 4).map((q) => [q.x, macroInfo(q.x, q.z).h, q.z, 2]),
     mirror: 1,
   }
+  land.sites = scatter(land, seed, d)
+  return land
 }
 
 export function attach(w) {
   if (!w.land) {
-    const land = makeLand(w.seed, w.d, w.strokes)
+    const land = makeLand(w.seed, w.d, w.strokes, w.delves)
     Object.defineProperties(w, { land: { value: land }, decor: { value: land.decor } })
   }
   return w.land
@@ -741,7 +853,7 @@ export function resetBody(p, at, yaw = Math.PI) {
 
 export function generate(p, d, seed) {
   const w = {
-    version: 6,
+    version: 7,
     p,
     d,
     seed,
@@ -756,6 +868,12 @@ export function generate(p, d, seed) {
     shots: [],
     enemies: [],
     drops: [],
+    pots: [],
+    marks: [],
+    sites: {},
+    live: {},
+    pins: [],
+    delves: {},
     yaw: 0,
     pitch: 0.22,
   }
@@ -769,52 +887,21 @@ export function generate(p, d, seed) {
   w.yaw = aimYaw
   w.checkpoint = { ...start }
 
-  function place(kind, x, z) {
+  function place(kind, x, z, extra) {
     const q = point(x, z)
     if (q.y <= t.bottom + 2 || w.drops.some((b) => hypot(x - b.x, z - b.z) < 4)) return
-    w.drops.push({ ...q, kind })
+    w.drops.push({ ...q, kind, ...extra })
   }
-  if (!w.boss) {
-    for (const s of t.jadeSpots) place('jade', s.x, s.z)
+  // The garrison of a citadel seals its jade. Guard sites share the index of
+  // the district they protect.
+  for (const s of t.jadeSpots) {
+    const guard = t.sites.find((q) => q.kind === 'guard' && q.x === s.x && q.z === s.z)
+    place('jade', s.x, s.z, guard && { site: guard.id })
   }
-  for (const s of t.chestSpots) place('chest', s.x, s.z)
+  t.chestSpots.forEach((s, i) => place('chest', s.x, s.z, i < 2 ? { first: i + 1 } : undefined))
   for (const s of t.potionSpots) place('potion', s.x, s.z)
-
-  function spawnEnemy(kind, x, z, elite = false) {
-    const q = point(x, z)
-    if (q.y <= t.bottom + 2) return
-    const pressure = max(0, d - 3) / (d + 6)
-    const hp = Math.round(
-      { bat: 28, mushroom: 46, oni: 58, boss: 360 }[kind] *
-        (1 + pressure * (kind === 'boss' ? 3 : 1.15)) *
-        (1 + (d - 1) * 0.25) *
-        (elite ? 1.8 : 1),
-    )
-    w.enemies.push({
-      ...q,
-      kind,
-      hp,
-      max: hp,
-      elite,
-      ang: random() * 6.283,
-      cd: 1 + random(),
-      wind: 0,
-      stun: 0,
-      flash: 0,
-      grounded: true,
-      vx: 0,
-      vy: 0,
-      vz: 0,
-    })
-  }
-  if (w.boss) {
-    const bx = mix(w.gate.x, start.x, 0.015)
-    const bz = mix(w.gate.z, start.z, 0.015)
-    spawnEnemy('boss', bx, bz)
-  }
-  for (const [kind, x, z] of t.enemySpots) {
-    spawnEnemy(kind, x, z, d >= 2 && random() < 0.25)
-  }
+  furnish(w, t, random)
   resetBody(p, start, Math.PI - aimYaw)
+  reveal(w, t, start.x, start.z, 520)
   return w
 }

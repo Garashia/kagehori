@@ -18,6 +18,7 @@ import {
 } from './core.js'
 
 import { BOTTOM, resetBody } from './world.js'
+import { vigour } from './bestiary.js'
 
 const dt = 1 / 60
 const still = { x: 0, z: 0 }
@@ -36,6 +37,13 @@ function deterministic(t) {
 const template = create(42).p
 const world = (d = 1, seed = 42) => floor(structuredClone(template), d, seed)
 const xyz = (x, y, z) => ({ x, y, z })
+// The general only comes down once three seals have been collected.
+function general(d, seed) {
+  const r = load(world(d, seed))
+  r.w.jade = 3
+  r.fulfil()
+  return r.w
+}
 const near = (a, b, tol = 0.03) => assert.ok(Math.abs(a - b) < tol, `Expected ${a} near ${b}`)
 const gear = (p) => [...p.equip, ...p.bag].filter(Boolean)
 
@@ -43,7 +51,7 @@ const gear = (p) => [...p.equip, ...p.bag].filter(Boolean)
 function arena(depth = 1, shape = (x, y, z) => -y, material = () => 1) {
   const base = world(depth)
   const w = {
-    version: 6,
+    version: 7,
     p: structuredClone(template),
     d: depth,
     seed: 42,
@@ -203,10 +211,10 @@ test('biomes repeat, depth scales enemies and switching islands keeps equipment'
     assert.equal(w.p.gold, 123)
     assert.equal(w.p.equip[0].plus, 2)
     assert.equal(w.boss, d % 3 === 0)
-    assert.equal(w.enemies.filter((e) => e.kind === 'boss').length, +w.boss)
-    const oni = w.enemies.find((e) => e.kind === 'oni' && !e.elite)
-    assert.ok(Number.isFinite(oni.hp) && oni.hp > maxHp)
-    maxHp = oni.hp
+    assert.equal(w.enemies.length, 0)
+    const oni = vigour('oni', d)
+    assert.ok(Number.isFinite(oni) && oni > maxHp)
+    maxHp = oni
     assert.deepEqual(w.strokes, [])
     assert.ok(w.drops.some((q) => q.kind === 'potion'))
     assert.ok(w.drops.some((q) => q.kind === 'chest'))
@@ -565,7 +573,9 @@ test('item grades, traits, upgrades and automatic conversion protect legendary d
   Math.random.mock.mockImplementation(() => 0.95)
   r.loot(0)
   assert.equal(p.bag.length, 25)
-  assert.equal(p.gold, sell({ grade: 0, plus: 0 }))
+  // A full bag melts plain finds down for the forge instead of losing them.
+  assert.equal(p.gold, 0)
+  assert.ok(p.mats.steel > 0)
   assert.deepEqual(r.s, stats(p))
 })
 
@@ -600,7 +610,7 @@ test('later boss patterns differ, and delayed volleys survive serialization', ()
     [12, 16, 16],
     [15, 7, 14],
   ]) {
-    const w = world(d, 30)
+    const w = general(d, 30)
     const boss = w.enemies.find((e) => e.kind === 'boss')
     w.enemies = [boss]
     Object.assign(w.p, { x: boss.x, y: boss.y, z: boss.z - 1.5 })
@@ -625,7 +635,7 @@ test('later boss patterns differ, and delayed volleys survive serialization', ()
 test('elite mushrooms use triple shots from floor four, bosses resist spell interruption from floor six', (t) => {
   deterministic(t)
   for (const d of [3, 6]) {
-    const w = world(d, 44)
+    const w = general(d, 44)
     const boss = w.enemies.find((e) => e.kind === 'boss')
     const mushroom = {
       ...enemy(boss.x + 0.7, boss.y, boss.z, 'mushroom'),
@@ -646,10 +656,11 @@ test('elite mushrooms use triple shots from floor four, bosses resist spell inte
   }
 })
 
-test('potion remains when healthy, invulnerability blocks repeated damage, death is reported', () => {
+test('potion remains when healthy and fully stocked, invulnerability blocks repeated damage, death is reported', () => {
   const r = arena(),
     p = r.w.p
   r.w.drops.push({ kind: 'potion', x: p.x, y: p.y, z: p.z })
+  p.pills = 3
   r.step(dt, still)
   assert.equal(r.w.drops.length, 1)
   p.inv = 0

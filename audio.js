@@ -137,6 +137,32 @@ function drum(t, v, low) {
   note(t, 'sine', low ? 142 : 211, low ? 52 : 93, low ? 0.53 : 0.28, v, music)
   note(t, 'air', low ? 1250 : 2300, 460, 0.12, v * 0.6, music)
 }
+// Below ground only the bass, a lone flute and dripping water remain.
+let mood = 'field'
+function hush(t, i) {
+  const n = i % 128, bar = n >> 3, k = n % 8
+  const root = bass[bar]
+  if (k === 0) {
+    const p = hz(root)
+    note(t, 'triangle', p * 1.01, p, 2.1, 0.17, music, 0.05)
+    note(t, 'sine', p * 1.5, p * 1.5, 1.8, 0.05, music, 0.3)
+  }
+  if (k === 5 && bar % 2) drum(t, 0.09, true)
+  if ((n * 7) % 11 === 3) note(t, 'sine', hz(24 + ((n * 5) % 12)), hz(22 + ((n * 5) % 12)), 0.3, 0.03, music)
+  const key = melody[bar][k]
+  if (key != null && bar % 4 !== 3 && k % 2 === 0) {
+    const p = hz(key - 12)
+    note(t, strings, p * 1.02, p, 1.5, 0.075, music)
+  }
+  if (wind[n] && n > 40) note(t, flute, hz(wind[n][0] - 12) * 0.98, hz(wind[n][0] - 12), beat * wind[n][1] * 1.4, 0.05, music, 0.12)
+}
+function war(t, i) {
+  const n = i % 128, bar = n >> 3, k = n % 8
+  score(t, i)
+  if (k % 2 === 0 || (bar % 2 && k === 7)) drum(t, k === 0 ? 0.3 : 0.17, k % 4 === 0)
+  const p = hz(bass[bar] + (k % 4 === 3 ? 13 : k % 2 ? 12 : 0))
+  note(t, 'sawtooth', p, p, 0.17, 0.045, music)
+}
 function score(t, i) {
   const n = i % 128,
     bar = n >> 3,
@@ -171,8 +197,8 @@ function tick() {
   // After a slow frame or a hidden tab, never replay a backlog of beats.
   if (next < now) next = now + 0.015
   while (next < now + 0.19) {
-    score(next, step++)
-    next += beat
+    ;(mood === 'crypt' ? hush : mood === 'boss' ? war : score)(next, step++)
+    next += beat * (mood === 'crypt' ? 1.22 : mood === 'boss' ? 0.8 : 1)
   }
 }
 function transport() {
@@ -339,6 +365,60 @@ function effect(event) {
       }
       note(t, 'triangle', 117, 69, 1.4, 0.17, mix, 0.2)
       break
+    case 'pin':
+      // Steel through paper into wood.
+      note(t, 'air', 5200, 900, 0.05, 0.5, mix, 0.001)
+      note(t, 'sine', 196, 62, 0.24, 0.62, mix, 0.001)
+      note(t, 'triangle', 640, 210, 0.11, 0.3, mix, 0.001)
+      note(t + 0.03, 'sine', 1480, 1462, 0.34, 0.06)
+      break
+    case 'paper':
+      for (const d of [0, 0.06, 0.13, 0.21]) note(t + d, 'air', 2600 + d * 9000, 5200, 0.09, 0.2, mix, 0.02)
+      break
+    case 'find':
+      chime([12, 19], 0.09, 0.1)
+      break
+    case 'win':
+      chime([7, 12, 19, 24], 0.07, 0.12)
+      break
+    case 'kodama':
+      for (const d of [0, 0.11, 0.2, 0.27, 0.33]) note(t + d, 'triangle', 1350 - d * 900, 900 - d * 600, 0.07, 0.2, mix, 0.002)
+      chime([24, 31, 36], 0.12, 0.07)
+      break
+    case 'equip':
+      note(t, 'air', 6200, 2400, 0.09, 0.3, mix, 0.004)
+      note(t + 0.03, 'sine', 1900, 2250, 0.26, 0.07)
+      break
+    case 'forge':
+      for (const d of [0, 0.16]) {
+        note(t + d, 'sine', 2350, 2320, 0.5, 0.12, mix, 0.001)
+        note(t + d, 'sine', 3710, 3690, 0.32, 0.06, mix, 0.001)
+        note(t + d, 'air', 6400, 2100, 0.06, 0.42, mix, 0.001)
+      }
+      break
+    case 'unlock':
+      for (const d of [0, 0.09, 0.3]) note(t + d, 'air', 3400, 700, 0.06, 0.36, mix, 0.001)
+      note(t + 0.32, 'air', 420, 90, 0.8, 0.5, mix, 0.12)
+      chime([0, 7, 12], 0.1, 0.1)
+      break
+    case 'gate2':
+      note(t, 'air', 700, 140, 0.5, 0.55, mix, 0.02)
+      note(t + 0.24, 'sine', 120, 42, 0.36, 0.5)
+      note(t + 0.24, 'triangle', 410, 190, 0.2, 0.2)
+      break
+    case 'sense':
+      note(t, 'sine', 420, 1500, 0.7, 0.1, mix, 0.1)
+      chime([12, 19, 26], 0.13, 0.06)
+      break
+    case 'pill':
+      note(t, 'sine', 420, 640, 0.1, 0.16)
+      note(t + 0.1, 'sine', 520, 820, 0.12, 0.16)
+      chime([12, 16, 19], 0.06, 0.07)
+      break
+    case 'roar':
+      note(t, 'sawtooth', 150, 52, 0.9, 0.2, mix, 0.06)
+      note(t, 'air', 700, 160, 0.95, 0.6, mix, 0.08)
+      break
     case 'dead':
       ;[7, 1, 0, -12].forEach((k, i) => note(t + i * 0.207, strings, hz(k), hz(k) * 0.975, 1.48, 0.22))
       break
@@ -371,6 +451,8 @@ export function audio(event) {
         live.clear()
         ctx.suspend().catch(() => {})
       }, 70)
+    } else if (event.startsWith('mood:')) {
+      mood = event.slice(5)
     } else if (event === 'pause' || event === 'resume') {
       if (paused === (event === 'pause')) return
       paused = !paused
