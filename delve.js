@@ -13,6 +13,8 @@ export const roomNames = {
 }
 const guests = [['mole', 'bone'], ['spider', 'bat'], ['wisp', 'bone'], ['golem', 'weasel']]
 const shutters = new Set(['arena', 'key'])
+// Room ids restart on every floor; hall tags identify the vault and floor.
+const hallTag = (vault, n) => vault.id * 8 + n
 
 const logOf = (w, id) => (w.delves[id] ??= { salt: 0, floors: {} })
 const page = (log, n) => (log.floors[n] ??= { seen: [], clear: [], got: [], keys: 0, open: false })
@@ -100,7 +102,7 @@ export class Delve {
     for (const tag of this.stocked) if (!keep(tag)) this.stocked.delete(tag)
   }
   furnish(vault, n) {
-    const tag = vault.id * 8 + n
+    const tag = hallTag(vault, n)
     if (this.stocked.has(tag)) return
     this.stocked.add(tag)
     const hall = vault.hall(n), sheet = page(logOf(this.w, vault.id), n + 1)
@@ -189,7 +191,8 @@ export class Delve {
     const { w, run, hall: land } = this, { p, crypt } = w
     if (this.lift) return this.soar(dt)
     const r = land.roomAt(p.x, p.z, -0.4)
-    if (r && Math.abs(p.y - r.y) < r.h + 1) {
+    const inside = r && Math.abs(p.y - r.y) < r.h + 1
+    if (inside) {
       if (r.id !== crypt.room) this.enterRoom(r)
       if (p.grounded && Math.abs(p.y - r.y) < 0.2 && !p.dash && !this.overTrap(p)) this.safe = { x: p.x, y: p.y, z: p.z }
       this.rouse(r)
@@ -219,11 +222,12 @@ export class Delve {
         this.emit('text', { x: g.x, y: g.y + 1, z: g.z }, '鍵がかかっている。鍵守りの間を探そう', '#ffd98a')
       }
     }
-    const room = land.rooms[crypt.room]
+    // crypt.room remembers the last room for the map, even in a passage.
+    const room = inside ? r : null
     if (!room) return
     if (room.kind === 'lantern' && !this.done.includes(room.id)) {
-      const lamps = w.pots.filter((q) => q.kind === 'lantern' && q.room === room.id)
-      if (lamps.length && lamps.every((q) => q.lit > 0)) {
+      const lamps = w.pots.filter((q) => q.kind === 'lantern' && q.hall === hallTag(this.vault, this.n) && q.room === room.id)
+      if (lamps.length === 4 && lamps.every((q) => q.lit > 0)) {
         for (const q of lamps) q.lit = 1e9
         this.finish(room)
       }
@@ -285,7 +289,7 @@ export class Delve {
       }
       if (!at) continue
       const elite = i === 0 && (this.wave.elite || Math.random() < 0.12 * d)
-      const e = hatch(kind, at, d, { hall: this.vault.id * 8 + this.n, elite, affix: elite ? Object.keys(affixes)[Math.floor(Math.random() * 3)] : undefined, room: r.id, home: { x: at.x, z: at.z } })
+      const e = hatch(kind, at, d, { hall: hallTag(this.vault, this.n), elite, affix: elite ? Object.keys(affixes)[Math.floor(Math.random() * 3)] : undefined, room: r.id, home: { x: at.x, z: at.z } })
       e.cd = 0.9 + i * 0.25
       e.stun = 0.35
       w.enemies.push(e)
@@ -298,7 +302,7 @@ export class Delve {
     if (q.lord) return
     const r = this.hall.rooms[q.room], { p } = this.w
     if (Math.hypot(p.x - r.x, p.z - r.z) > Math.max(r.hx, r.hz) + 26) return this.calm()
-    if (this.w.enemies.some((e) => e.hall !== undefined && e.room === q.room && e.hp > 0)) return
+    if (this.w.enemies.some((e) => e.hall === hallTag(this.vault, this.n) && e.room === q.room && e.hp > 0)) return
     if (q.left.length) return this.surge(r)
     this.wave = null
     this.shut(r.id, false)
@@ -310,7 +314,7 @@ export class Delve {
     this.done.push(r.id)
     const lid = r.kind === 'goal' && this.hall.gates.find((g) => g.lid)
     if (lid) lid.fuse = 2
-    for (const q of w.drops) if (q.sealed && q.hall === this.vault.id * 8 + this.n && q.room === r.id) q.sealed = false
+    for (const q of w.drops) if (q.sealed && q.hall === hallTag(this.vault, this.n) && q.room === r.id) q.sealed = false
     this.run.level(12 + 5 * w.d)
     this.run.energy(30)
     this.emit('cleared', r)
@@ -330,7 +334,7 @@ export class Delve {
     const hp = Math.round(1150 * kit.hp * (1 + strain * 2) * (1 + (d - 1) * 0.5) * (crypt.floors > 2 ? 1.25 : 1))
     for (const g of this.hall.gates) if (g.boss) Object.assign(g, { shut: true, lock: false })
     const e = {
-      ...hatch(crypt.form, { x: r.x, y: r.y, z: r.z }, d), hall: this.vault.id * 8 + this.n, kind: 'lord', form: crypt.form, girth: kit.girth, scale: kit.scale,
+      ...hatch(crypt.form, { x: r.x, y: r.y, z: r.z }, d), hall: hallTag(this.vault, this.n), kind: 'lord', form: crypt.form, girth: kit.girth, scale: kit.scale,
       hp, max: hp, armor: kit.armor || 0, cd: 2.1, under: false, room: r.id, tier: d - 1, ang: Math.atan2(p.x - r.x, p.z - r.z), title: kit.name,
     }
     this.wave = { room: r.id, left: [], lord: true }
